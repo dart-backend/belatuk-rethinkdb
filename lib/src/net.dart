@@ -1,5 +1,7 @@
 part of '../belatuk_rethinkdb.dart';
 
+/// A message to the server: a query with its token, or a request such as the
+/// next batch of a cursor. The driver creates these.
 class Query extends RqlQuery {
   final p.Query_QueryType _type;
   final int _token;
@@ -8,8 +10,13 @@ class Query extends RqlQuery {
   Cursor? _cursor;
   final Completer _queryCompleter = Completer();
 
+  /// Whether the server sends no reply to this query.
+  bool get _noreply => _globalOptargs?['noreply'] == true;
+
+  /// Creates a message of a type with its token.
   Query(this._type, this._token, [this._term, this._globalOptargs]);
 
+  /// This message as the JSON text that the server reads.
   String serialize() {
     List res = [_type.value];
     if (_term != null) {
@@ -27,6 +34,8 @@ class Query extends RqlQuery {
   }
 }
 
+/// The server's reply to a [Query], with the same token. The driver creates
+/// these.
 class Response {
   final int _token;
   late int _type;
@@ -36,6 +45,7 @@ class Response {
   late int? _errorType;
   List? _notes = [];
 
+  /// Reads the reply to the query with this token from the JSON text [jsonStr].
   Response(this._token, String jsonStr) {
     if (jsonStr.isNotEmpty) {
       Map fullResponse = json.decode(jsonStr);
@@ -49,6 +59,9 @@ class Response {
   }
 }
 
+/// A connection to a RethinkDB server, from [RethinkDb.connect].
+///
+/// It can run several queries at the same time.
 class Connection {
   Socket? _socket;
   static int _nextToken = 0;
@@ -80,6 +93,8 @@ class Connection {
 
   final Map<String, List> _listeners = <String, List>{};
 
+  /// Creates a connection that is not open yet: call [connect].
+  /// [RethinkDb.connect] does both, and describes the values.
   Connection(
     this._db,
     this._host,
@@ -89,22 +104,32 @@ class Connection {
     this._sslOpts,
   );
 
+  /// Whether this connection is closed, by [close], the server or the network,
+  /// or was never opened.
   // ignore: unnecessary_null_comparison
   bool get isClosed => _socket == null;
 
+  /// Makes [db] the database of the queries that do not name one.
   void use(String db) {
     _db = db;
   }
 
+  /// Information about the server: a map with its `id`, its `name` and whether
+  /// it is a `proxy`.
   Future? server() {
     Query query = Query(p.Query_QueryType.SERVER_INFO, _getToken(), null, null);
     return _send(query);
   }
 
+  /// Opens this connection. It is the same as [reconnect].
   Future<Connection> connect([bool noreplyWait = true]) {
     return (reconnect(noreplyWait));
   }
 
+  /// Closes this connection if it is open, as [close] does, and opens it again.
+  ///
+  /// A connect that is still in progress is replaced, and fails with an
+  /// [RqlDriverError].
   Future<Connection> reconnect([bool noreplyWait = true]) {
     close(noreplyWait);
     // A connect still waiting for its socket is replaced by this one.
@@ -393,6 +418,11 @@ class Connection {
     }
   }
 
+  /// Closes this connection, and ends its open cursors.
+  ///
+  /// The future of a query that is still waiting for its reply never completes.
+  /// This does not wait for running queries, even when [noreplyWait] is `true`:
+  /// run [Connection.noreplyWait] first if they matter.
   void close([bool noreplyWait = true]) {
     // ignore: unnecessary_null_comparison
     if (_socket != null) {
@@ -448,12 +478,17 @@ class Connection {
     _responseLength = 0;
   }
 
-  /// Alias for addListener
+  /// The same as [addListener].
   void on(String key, Function val) {
     addListener(key, val);
   }
 
-  /// Adds a listener to the connection.
+  /// Calls [val] at each event named [key]:
+  ///
+  /// * `connect`: a [connect] or [reconnect] starts. [val] takes no arguments.
+  /// * `close`: the socket of this connection has closed. [val] takes no
+  ///   arguments.
+  /// * `error`: the login failed. [val] takes the [Exception].
   void addListener(String key, Function val) {
     List currentListeners = [];
     // ignore: unnecessary_null_comparison
@@ -471,14 +506,20 @@ class Connection {
     return ++_nextToken;
   }
 
+  /// The port that the socket of this connection is bound to on this computer.
+  /// Throws if the connection is closed.
   int clientPort() {
     return _socket!.port;
   }
 
+  /// The IP address that the socket of this connection is bound to on this
+  /// computer. Throws if the connection is closed.
   String clientAddress() {
     return _socket!.address.address;
   }
 
+  /// Completes once the server has finished the queries of this connection that
+  /// it does not reply to.
   dynamic noreplyWait() {
     Query query = Query(
       p.Query_QueryType.NOREPLY_WAIT,
@@ -606,13 +647,19 @@ class Connection {
           ..addAll(queryStr);
         _socket!.add(queryHeader);
 
-        _replyQueries[query._token] = query;
+        if (query._noreply) {
+          query._queryCompleter.complete();
+        } else {
+          _replyQueries[query._token] = query;
+        }
       }
     }
   }
 
   Future? _start(RqlQuery term, [Map? globalOptargs]) {
-    globalOptargs ??= {};
+    // A copy, since the caller's map is not to be changed, and may not be able
+    // to hold the database.
+    globalOptargs = {...?globalOptargs};
     if (globalOptargs.containsKey('db')) {
       globalOptargs['db'] = DB(globalOptargs['db']);
     } else {

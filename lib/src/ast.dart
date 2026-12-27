@@ -1,7 +1,12 @@
 part of '../belatuk_rethinkdb.dart';
 
+/// How deep the lists and maps in a value can be nested, before it is refused
+/// with an [RqlDriverError].
 const defaultNestingDepth = 20;
 
+/// Splits the arguments of a call into a list of the arguments and, if the last
+/// one is a map of options, that map. With [optionsNames], a map with any other
+/// key is an argument.
 List buildInvocationParams(
   List<dynamic> positionalArguments, [
   List<String>? optionsNames,
@@ -34,6 +39,8 @@ List buildInvocationParams(
 
 // TODO: handle index.
 // TODO: handle multi.
+/// The callable that [RqlQuery.group] returns, which lets it take any number of
+/// arguments.
 class GroupFunction {
   final RqlQuery? _rqlQuery;
 
@@ -63,6 +70,8 @@ class GroupFunction {
   }
 }
 
+/// The callable that [RqlQuery.hasFields] returns, which lets it take any
+/// number of arguments.
 class HasFieldsFunction {
   final RqlQuery? _rqlQuery;
 
@@ -80,6 +89,8 @@ class HasFieldsFunction {
   }
 }
 
+/// The callable that [RqlQuery.merge] returns, which lets it take any number of
+/// arguments.
 class MergeFunction {
   final RqlQuery? _rqlQuery;
 
@@ -98,6 +109,8 @@ class MergeFunction {
   }
 }
 
+/// The callable that [RqlQuery.pluck] returns, which lets it take any number of
+/// arguments.
 class PluckFunction {
   final RqlQuery? _rqlQuery;
 
@@ -120,7 +133,8 @@ class PluckFunction {
   }
 }
 
-// TODO: handle interleave.
+/// The callable that [RqlQuery.union] returns, which lets it take any number of
+/// arguments.
 class UnionFunction {
   final RqlQuery? _rqlQuery;
 
@@ -137,14 +151,16 @@ class UnionFunction {
     List invocationParams = buildInvocationParams(positionalArguments, [
       'interleave',
     ]);
-    if (invocationParams.length == 2) {
-      return Union(_rqlQuery, [invocationParams[0], invocationParams[1]]);
-    } else {
-      return Union(_rqlQuery, invocationParams[0]);
-    }
+    return Union(
+      _rqlQuery,
+      invocationParams[0],
+      invocationParams.length == 2 ? invocationParams[1] : null,
+    );
   }
 }
 
+/// The callable that [RqlQuery.without] returns, which lets it take any number
+/// of arguments.
 class WithoutFunction {
   final RqlQuery? _rqlQuery;
 
@@ -167,6 +183,8 @@ class WithoutFunction {
   }
 }
 
+/// The callable that [RqlQuery.withFields] returns, which lets it take any
+/// number of arguments.
 class WithFieldsFunction {
   final RqlQuery? _rqlQuery;
 
@@ -184,6 +202,8 @@ class WithFieldsFunction {
   }
 }
 
+/// The callable that [RqlQuery.map] returns, which lets it take more sequences
+/// before the function.
 class RqlMapFunction {
   final RqlQuery _rqlQuery;
 
@@ -213,12 +233,28 @@ class RqlMapFunction {
   }
 }
 
+/// A query, or a part of one. Each method returns a new query that applies a
+/// command to this one, and [run] sends it.
+///
+/// The classes that extend this one are the terms of the query language. They
+/// are made by the methods here and in [RethinkDb], and are rarely needed by
+/// themselves.
+///
+/// An argument that is `null` is left out of the query. To send a `null`, use
+/// `r.expr(null)`. The members that return `dynamic`, such as [add] and
+/// [pluck], are called like methods and take any number of arguments.
 class RqlQuery {
+  /// The type of this term in the protocol.
   p.Term_TermType get tt => p.Term_TermType.ERROR;
 
+  /// The arguments of this term, each a query.
   List args = [];
+
+  /// The options of this term by name, each a query.
   Map optargs = {};
 
+  /// Creates a term from [args] and [optargs], converting each to a query as
+  /// [RethinkDb.expr] does. Arguments that are `null` are left out.
   RqlQuery([List? args, Map? optargs]) {
     if (args != null) {
       for (var e in args) {
@@ -305,6 +341,25 @@ class RqlQuery {
     return tz;
   }
 
+  /// Sends this query on the connection [c], and completes with its result.
+  ///
+  /// A sequence of a table is a [Cursor], and a changefeed is a [Feed] or a
+  /// similar class. An array is a [List], an object is a [Map], a time is a
+  /// local [DateTime], and binary data is a list of bytes.
+  ///
+  /// [globalOptargs] is a map of options:
+  ///
+  /// * `db`: the name of the database, instead of the connection's.
+  /// * `noreply`: when `true`, the server sends no reply. The future completes
+  ///   with `null` once the query is sent, and an error of the query is lost.
+  ///   [Connection.noreplyWait] waits until such queries are done.
+  /// * `profile`: when `true`, the result is a map with the `value` and its
+  ///   `profile`.
+  /// * `read_mode`, `durability`, `array_limit` and the other options that the
+  ///   server handles.
+  ///
+  /// Fails with an [RqlError] if the server returns an error, or an
+  /// [RqlDriverError] if the connection is closed.
   Future? run(Connection c, [dynamic globalOptargs]) {
     //if (c == null) {
     //  throw RqlDriverError("RqlQuery.run must be given a connection to run.");
@@ -327,6 +382,7 @@ class RqlQuery {
     }
   }
 
+  /// This query in the form that is sent to the server as JSON.
   dynamic build() {
     List res = [];
 
@@ -357,8 +413,8 @@ class RqlQuery {
       });
       obj = _convertPseudotype(obj, formatOpts);
     } else if (obj is List) {
-      for (var e in obj) {
-        e = _recursivelyConvertPseudotypes(e, formatOpts);
+      for (int i = 0; i < obj.length; i++) {
+        obj[i] = _recursivelyConvertPseudotypes(obj[i], formatOpts);
       }
     }
     return obj;
@@ -469,7 +525,9 @@ class RqlQuery {
           );
         }
       } else if (reqlType == "BINARY") {
-        if (formatOpts == null || formatOpts["binary_format"] == "native") {
+        if (formatOpts == null ||
+            formatOpts.isEmpty ||
+            formatOpts["binary_format"] == "native") {
           /// the official drivers decode the BASE64 string to binary data
           /// this driver currently has a bug with its [_reqlTypeBinaryToBytes]
           /// for some reason, when trying to convert the index function for
@@ -502,56 +560,113 @@ class RqlQuery {
     return base64.decode(obj['data']);
   }
 
+  /// Changes the documents of this table or selection.
+  ///
+  /// [args] is a map of the fields to change, or a function from a document to
+  /// that map. [options] can have `durability`, `return_changes` and
+  /// `non_atomic`.
+  ///
+  /// The result counts the documents that were `replaced`, `unchanged`,
+  /// `skipped` and so on.
   Update update(dynamic args, [options]) =>
       Update(this, _funcWrap(args, 1), options);
 
   // Comparison operators
+  /// Whether this value is equal to the ones given: `x.eq(y)`.
+  ///
+  /// An argument that is `null` is left out: compare with `r.expr(null)`
+  /// instead.
   dynamic get eq => EqFunction(this);
 
+  /// Whether this value is different from the one given: `x.ne(y)`. For `null`,
+  /// give `r.expr(null)`.
   dynamic get ne => NeFunction(this);
 
+  /// Whether this value is less than the one given: `x.lt(y)`.
   dynamic get lt => LtFunction(this);
 
+  /// Whether this value is less than or equal to the one given: `x.le(y)`.
   dynamic get le => LeFunction(this);
 
+  /// Whether this value is greater than the one given: `x.gt(y)`.
   dynamic get gt => GtFunction(this);
 
+  /// Whether this value is greater than or equal to the one given: `x.ge(y)`.
   dynamic get ge => GeFunction(this);
 
   // Numeric operators
+  /// The logical inverse of this value.
   Not not() => Not(this);
 
+  /// Adds the values given to this number or time, or joins them to this string
+  /// or array: `x.add(y)`.
   dynamic get add => AddFunction(this);
 
+  /// Subtracts the values given from this number or time: `x.sub(y)`.
   dynamic get sub => SubFunction(this);
 
+  /// Multiplies this number by the values given, or repeats this array:
+  /// `x.mul(y)`.
   dynamic get mul => MulFunction(this);
 
+  /// Divides this number by the values given: `x.div(y)`.
   dynamic get div => DivFunction(this);
 
+  /// The remainder of dividing this number by [other].
   Mod mod(dynamic other) => Mod(this, other);
 
+  /// Whether this value and all the ones given are true: `x.and(y)`.
   dynamic get and => AndFunction(this);
 
+  /// Whether this value or any of the ones given is true: `x.or(y)`.
   dynamic get or => OrFunction(this);
 
+  /// Whether this sequence has the item [args], or an item for which the
+  /// function [args] is true.
+  ///
+  /// A list is one item: it is not a list of items to look for.
   Contains contains(dynamic args) => Contains(this, _funcWrap(args, 1));
 
+  /// Whether this object has all the fields given, with values other than
+  /// `null`. On a sequence, it keeps the objects that have them:
+  /// `x.hasFields('name', 'age')`.
   dynamic get hasFields => HasFieldsFunction(this);
 
+  /// The objects of this sequence that have all the fields given, with only
+  /// those fields: `x.withFields('name', 'age')`.
   dynamic get withFields => WithFieldsFunction(this);
 
+  /// The field names of this object.
   Keys keys() => Keys(this);
 
+  /// The field values of this object.
   Values values() => Values(this);
 
+  /// A changefeed of this table, document or selection: a stream that gets each
+  /// change as a map with its `old_val` and `new_val`.
+  ///
+  /// [opts] can have `squash`, `changefeed_queue_size`, `include_initial`,
+  /// `include_states`, `include_types` and, after an [orderBy] with a [limit],
+  /// `include_offsets`.
   Changes changes([Map? opts]) => Changes(this, opts);
 
   // Polymorphic object/sequence operations
+  /// Only the given fields of this object, or of each object of this sequence:
+  /// `x.pluck('name', 'age')`.
   dynamic get pluck => PluckFunction(this);
 
+  /// This object, or each object of this sequence, without the given fields:
+  /// `x.without('name', 'age')`.
   dynamic get without => WithoutFunction(this);
 
+  /// Passes this value to the function [arg], and returns its result.
+  ///
+  /// To pass more values, give them as a `List<dynamic>` in [arg], and the
+  /// function as [expression]:
+  ///
+  /// ```dart
+  /// r.expr(3).rqlDo(<dynamic>[4], (x, y) => x.add(y)) // 7
+  /// ```
   FunCall rqlDo(dynamic arg, [expression]) {
     if (expression == null) {
       return FunCall(this, _funcWrap(arg, 1));
@@ -560,88 +675,189 @@ class RqlQuery {
     }
   }
 
+  /// The list [args], if this value is `null` or a field it needs is missing.
   Default rqlDefault(List args) => Default(this, args);
 
+  /// Replaces the documents of this table or selection with new ones, which
+  /// keep their primary keys.
+  ///
+  /// [expr] is the new document, or a function from the old one to it.
+  /// [options] can have `durability`, `return_changes` and `non_atomic`.
   Replace replace(dynamic expr, [options]) =>
       Replace(this, _funcWrap(expr, 1), options);
 
+  /// Deletes the documents of this table or selection. [options] can have
+  /// `durability` and `return_changes`.
   Delete delete([Map? options]) => Delete(this, options);
 
   // Rql type inspection
+  /// Converts this value to [type], such as `string`, `number`, `array`,
+  /// `object` or `binary`.
   CoerceTo coerceTo(String type) => CoerceTo(this, type);
 
+  /// Turns grouped data into an array of objects, each with its `group` and
+  /// `reduction`, so that later commands apply to the groups.
   Ungroup ungroup() => Ungroup(this);
 
+  /// The name of the type of this value, such as `NUMBER` or `TABLE`.
   TypeOf typeOf() => TypeOf(this);
 
+  /// This object with the fields of the objects given: `x.merge(y)`. A later
+  /// field wins, and objects in fields are merged too.
+  ///
+  /// A Dart function is not supported here, unless it is wrapped in a [Func].
   dynamic get merge => MergeFunction(this);
 
+  /// This array with [val] added at its end.
   Append append(dynamic val) => Append(this, val);
 
+  /// This number rounded down.
   Floor floor() => Floor(this);
 
+  /// This number rounded up.
   Ceil ceil() => Ceil(this);
 
+  /// This number rounded to the nearest whole number.
   Round round() => Round(this);
 
+  /// This array with [val] added at its start.
   Prepend prepend(dynamic val) => Prepend(this, val);
 
+  /// This array without the items that are in [ar].
   Difference difference(List ar) => Difference(this, ar);
 
+  /// The distinct items of this array, with [val] added.
   SetInsert setInsert(dynamic val) => SetInsert(this, val);
 
+  /// The distinct items of this array and of [ar].
   SetUnion setUnion(dynamic ar) => SetUnion(this, ar);
 
+  /// The distinct items that are both in this array and in [ar].
   SetIntersection setIntersection(dynamic ar) => SetIntersection(this, ar);
 
+  /// The distinct items of this array that are not in [ar].
   SetDifference setDifference(dynamic ar) => SetDifference(this, ar);
 
+  /// The field [index] of this object, or of each object of this sequence that
+  /// has it.
   GetField getField(dynamic index) => GetField(this, index);
 
+  /// The item at [index] of this sequence, counted from 0, or from the end when
+  /// it is negative.
   Nth nth(int index) => Nth(this, index);
 
+  /// Matches this string with the regular expression [regex], in RE2 syntax.
+  ///
+  /// The result is `null` without a match, or a map with the `str` that
+  /// matched, its `start` and `end`, and its `groups`.
   Match match(String regex) => Match(this, regex);
 
+  /// Splits this string at each [seperator], a space by default, at most
+  /// [maxSplits] times.
   Split split([String seperator = " ", maxSplits]) =>
       Split(this, seperator, maxSplits);
 
+  /// This string in upper case.
   Upcase upcase() => Upcase(this);
 
+  /// This string in lower case.
   Downcase downcase() => Downcase(this);
 
+  /// Whether this sequence has no items.
   IsEmpty isEmpty() => IsEmpty(this);
 
+  /// The items of this sequence from [start] up to, but not including, [end],
+  /// or to its end.
+  ///
+  /// [options] can have a `left_bound` and a `right_bound`, each `open` or
+  /// `closed`.
   Slice slice(int start, [end, Map? options]) =>
       Slice(this, start, end, options);
 
+  /// Combines the items of this sequence in order, starting with [base].
+  ///
+  /// [function] takes the value so far and an item, and returns the next value.
+  /// It must be wrapped in a [Func]:
+  ///
+  /// ```dart
+  /// r.expr([3, 1, 2]).fold(0, Func((acc, x) => acc.add(x), 2)) // 6
+  /// ```
+  ///
+  /// [options] can have the functions `emit` and `final_emit`, wrapped in the
+  /// same way.
   Fold fold(dynamic base, dynamic function, [Map? options]) =>
       Fold(this, base, function, options);
 
+  /// This sequence without its first [i] items.
   Skip skip(int i) => Skip(this, i);
 
+  /// The first [i] items of this sequence.
   Limit limit(int i) => Limit(this, i);
 
+  /// Combines the items of this sequence into one value.
+  ///
+  /// [reductionFunction] takes two items, or results of itself, in any order,
+  /// and returns their combination. [base] is a map of options, and the server
+  /// ignores a `base` in it.
   Reduce reduce(dynamic reductionFunction, [base]) =>
       Reduce(this, _funcWrap(reductionFunction, 2), base);
 
+  /// The sum of this sequence of numbers.
+  ///
+  /// For a field, use `x('age').sum()`: RethinkDB 2.4 refuses the field names
+  /// in [args] with a [ReqlQueryLogicError].
   Sum sum([List? args]) => Sum(this, args);
 
+  /// The average of this sequence of numbers.
+  ///
+  /// For a field, use `x('age').avg()`: RethinkDB 2.4 refuses the field names
+  /// in [args] with a [ReqlQueryLogicError].
   Avg avg([List? args]) => Avg(this, args);
 
+  /// The lowest item of this sequence.
+  ///
+  /// For a field, use `x('age').min()`: RethinkDB 2.4 refuses the field names
+  /// in [args] with a [ReqlQueryLogicError].
   Min min([List? args]) => Min(this, args);
 
+  /// The highest item of this sequence.
+  ///
+  /// For a field, use `x('age').max()`: RethinkDB 2.4 refuses the field names
+  /// in [args] with a [ReqlQueryLogicError].
   Max max([List? args]) => Max(this, args);
 
+  /// Applies a function to each item of this sequence, and returns the results:
+  /// `x.map((item) => item.mul(2))`.
   dynamic get map => RqlMapFunction(this);
 
+  /// The items of this sequence that match [expr].
+  ///
+  /// [expr] is a map of fields and their values, a function from an item to
+  /// whether it matches, or an expression with [RethinkDb.row]. [options] can
+  /// have a `default`, which tells whether an item that lacks a field matches.
   Filter filter(dynamic expr, [Map? options]) =>
       Filter(this, _funcWrap(expr, 1), options);
 
+  /// Applies [mappingFunction], which returns a sequence, to each item of this
+  /// sequence, and joins the results into one sequence.
   ConcatMap concatMap(dynamic mappingFunction) =>
       ConcatMap(this, _funcWrap(mappingFunction, 1));
 
+  /// The document of this table whose primary key is [id], or `null` if there
+  /// is none.
   Get get(dynamic id) => Get(this, id);
 
+  /// Sorts this sequence.
+  ///
+  /// [attrs] is a field name, an [RethinkDb.asc] or [RethinkDb.desc], or a
+  /// growable list of these. A function must be wrapped in a [Func].
+  ///
+  /// To sort a table by an index, which is faster and has no limit on its size,
+  /// give the index as a map in [attrs] or in [index]:
+  ///
+  /// ```dart
+  /// r.table('users').orderBy({'index': r.desc('age')})
+  /// ```
   OrderBy orderBy(dynamic attrs, [index]) {
     if (attrs is Map && attrs.containsKey("index")) {
       index = attrs;
@@ -679,157 +895,284 @@ class RqlQuery {
     return OrderBy(_listify(attrs, this), index);
   }
 
+  /// The same as [add].
   dynamic operator +(dynamic other) => add(other);
+
+  /// The same as [sub].
   dynamic operator -(dynamic other) => sub(other);
+
+  /// The same as [mul].
   dynamic operator *(dynamic other) => mul(other);
+
+  /// The same as [div].
   dynamic operator /(dynamic other) => div(other);
   // TODO see if we can still do this. != isn't assignable so maybe
   // it makes more sense not to do == anyway.
   //operator ==(other) => this.eq(other);
+  /// The same as [le].
   dynamic operator <=(dynamic other) => le(other);
+
+  /// The same as [ge].
   dynamic operator >=(dynamic other) => ge(other);
+
+  /// The same as [lt].
   dynamic operator <(dynamic other) => lt(other);
+
+  /// The same as [gt].
   dynamic operator >(dynamic other) => gt(other);
+
+  /// The same as [mod], but [other] must be a [Mod]. For a number, use [mod].
   Mod operator %(Mod other) => mod(other);
+
+  /// The same as [pluck]: an object with only the field [attr]. For the value
+  /// of the field, use [getField], or call this query as in `x('name')`.
   dynamic operator [](dynamic attr) => pluck(attr);
 
+  /// The documents of this table whose keys are from [lowerKey] up to, but not
+  /// including, [upperKey].
+  ///
+  /// [RethinkDb.minval] and [RethinkDb.maxval] leave out a limit. [options] can
+  /// have an `index` to use instead of the primary key, and a `left_bound` and
+  /// a `right_bound`, each `open` or `closed`.
   Between between(dynamic lowerKey, [dynamic upperKey, Map? options]) =>
       Between(this, lowerKey, upperKey, options);
 
+  /// The items of this sequence without duplicates.
   Distinct distinct() => Distinct(this);
 
+  /// The number of items in this sequence, or of those that match [filter],
+  /// which is a value or a function.
   Count count([dynamic filter]) {
     if (filter == null) return Count(this);
     return Count(this, _funcWrap(filter, 1));
   }
 
+  /// The items of this sequence and of the ones given: `x.union(y, z)`.
+  ///
+  /// An argument is a table, another query for a sequence, or a list. A map or
+  /// another plain value is added as one item.
+  ///
+  /// The last argument can be the option `interleave`: `false` keeps the
+  /// sequences in order, and a field name merges sequences sorted by it.
   dynamic get union => UnionFunction(this);
 
+  /// The pairs of an item of this sequence and one of [otherSequence] for which
+  /// [predicate] is true, each as a map with a `left` and a `right`.
+  ///
+  /// [predicate] takes the two items, and must be wrapped in a [Func], as in
+  /// `Func((x, y) => x('id').eq(y('id')), 2)`. [eqJoin] is faster.
   InnerJoin innerJoin(dynamic otherSequence, [dynamic predicate]) =>
       InnerJoin(this, otherSequence, predicate);
 
+  /// The same as [innerJoin], with the items of this sequence that match none
+  /// too, without a `right`.
   OuterJoin outerJoin(dynamic otherSequence, [dynamic predicate]) =>
       OuterJoin(this, otherSequence, predicate);
 
+  /// Joins the items of this sequence to the documents of [otherTable] whose
+  /// primary key is the value of [leftAttr].
+  ///
+  /// [leftAttr] is a field name or a function. [options] can have an `index` of
+  /// [otherTable] to use instead of its primary key, and `ordered`. Each result
+  /// is a map with a `left` and a `right`, which [zip] merges.
   EqJoin eqJoin(dynamic leftAttr, [dynamic otherTable, Map? options]) =>
       EqJoin(this, _funcWrap(leftAttr, 1), otherTable, options);
 
+  /// Merges the `left` and the `right` of each result of a join into one
+  /// object.
   Zip zip() => Zip(this);
 
+  /// Groups this sequence by one or more fields: `x.group('type', 'player')`.
+  ///
+  /// The commands after it apply to each group, and the result is a map from
+  /// each group to its value. To group by an index, give `{'index': name}`. A
+  /// function must be wrapped in a [Func].
   dynamic get group => GroupFunction(this);
 
+  /// Runs the write that the function [writeQuery] returns for each item of
+  /// this sequence, and returns their total counts.
   ForEach forEach(dynamic writeQuery) =>
       ForEach(this, _funcWrap(writeQuery, 1));
 
+  /// Information about this value, such as its type, or the indexes of a table.
   Info info() => Info(this);
 
   //Array only operations
 
+  /// This array with [value] inserted at [index].
   InsertAt insertAt(int index, [dynamic value]) => InsertAt(this, index, value);
 
+  /// This array with the items of [ar] inserted at [index].
   SpliceAt spliceAt(int index, [dynamic ar]) => SpliceAt(this, index, ar);
 
+  /// This array without the item at [index], or without those from [index] up
+  /// to, but not including, [end].
   DeleteAt deleteAt(int index, [int? end]) => DeleteAt(this, index, end);
 
+  /// This array with its item at [index] replaced with [value].
   ChangeAt changeAt(int index, [dynamic value]) => ChangeAt(this, index, value);
 
+  /// A random choice of [i] items of this sequence, without repeats.
   Sample sample(int i) => Sample(this, i);
 
   // Time support
+  /// This time as a string in ISO 8601 format.
   ToISO8601 toISO8601() => ToISO8601(this);
 
+  /// This time as the seconds since 1 January 1970 UTC.
   ToEpochTime toEpochTime() => ToEpochTime(this);
 
+  /// Whether this time is from [start] up to [end].
+  ///
+  /// It cannot be used: it takes only integers, which the server refuses as
+  /// they are not times. Use `x.ge(start).and(x.lt(end))` instead.
   During during(int start, [int? end, Map? options]) =>
       During(this, start, end, options);
 
+  /// Midnight of the day of this time, in its time zone.
   Date date() => Date(this);
 
+  /// The seconds from midnight to this time.
   TimeOfDay timeOfDay() => TimeOfDay(this);
 
+  /// The time zone of this time, as an offset such as `+08:00`.
   Timezone timezone() => Timezone(this);
 
+  /// The year of this time.
   Year year() => Year(this);
 
+  /// The month of this time, from 1 to 12.
   Month month() => Month(this);
 
+  /// The day of the month of this time, from 1 to 31.
   Day day() => Day(this);
 
+  /// The day of the week of this time, from 1 for Monday to 7 for Sunday.
   DayOfWeek dayOfWeek() => DayOfWeek(this);
 
+  /// The day of the year of this time, from 1 to 366.
   DayOfYear dayOfYear() => DayOfYear(this);
 
+  /// The hour of this time, from 0 to 23.
   Hours hours() => Hours(this);
 
+  /// The minute of this time, from 0 to 59.
   Minutes minutes() => Minutes(this);
 
+  /// The seconds of this time, from 0 to 59, with their fraction.
   Seconds seconds() => Seconds(this);
 
+  /// The same moment as this time in the time zone [tz], an offset such as
+  /// `+08:00`.
   InTimezone inTimezone(dynamic tz) => InTimezone(this, tz);
 
+  /// Binary [data], as [RethinkDb.binary] makes it. It does not use this value.
   Binary binary(dynamic data) => Binary(data);
 
+  /// The shortest distance from this geometry to [geo], which must be a
+  /// [Circle].
+  ///
+  /// [opts] can have a `unit` and a `geo_system`, as in [RethinkDb.distance].
   Distance distance(dynamic geo, [Map? opts]) => Distance(this, geo, opts);
 
+  /// The polygon that this closed line surrounds.
   Fill fill() => Fill(this);
 
+  /// This geometry as a GeoJSON object.
   ToGeoJson toGeojson() => ToGeoJson(this);
 
+  /// The documents of this table whose geometry shares a point with [geo].
+  /// [options] must have the `index`, which is a geospatial one.
   GetIntersecting getIntersecting(dynamic geo, Map? options) =>
       GetIntersecting(this, geo, options);
 
+  /// The documents of this table nearest to [point], as a list of maps with the
+  /// `dist` and the `doc`, nearest first.
+  ///
+  /// [options] must have the `index`, which is a geospatial one, and can have
+  /// `max_results` (100 by default), `max_dist` (100 km by default), `unit` and
+  /// `geo_system`.
   GetNearest getNearest(Point point, [Map? options]) =>
       GetNearest(this, point, options);
 
+  /// Whether [geo] is completely inside this geometry. On a sequence, it keeps
+  /// the geometries that include it.
   Includes includes(dynamic geo) => Includes(this, geo);
 
+  /// Whether this geometry shares a point with [geo]. On a sequence, it keeps
+  /// the geometries that do.
   Intersects intersects(dynamic geo) => Intersects(this, geo);
 
+  /// This polygon with the polygon [poly], which must be inside it, cut out.
   PolygonSub polygonSub(dynamic poly) => PolygonSub(this, poly);
 
+  /// The configuration of this table or database, such as its shards and
+  /// replicas.
   Config config() => Config(this);
 
+  /// Spreads the documents of this table, or of each table of this database,
+  /// evenly over its shards.
   Rebalance rebalance() => Rebalance(this);
 
+  /// Changes the shards and replicas of this table, or of each table of this
+  /// database. [options] can have `shards`, `replicas`, `primary_replica_tag`,
+  /// `dry_run` and `emergency_repair`.
   Reconfigure reconfigure(Map? options) => Reconfigure(this, options);
 
+  /// The status of this table, such as whether its replicas are ready.
   Status status() => Status(this);
 
+  /// Waits until this table, or each table of this database, is ready to use.
+  /// Run it after creating a table.
+  ///
+  /// [options] can have `wait_for`, such as `ready_for_writes` or
+  /// `all_replicas_ready`, and a `timeout` in seconds.
   Wait wait([Map? options]) => Wait(this, options);
 
+  /// The field [attr] of this object, or of each object of this sequence that
+  /// has it: `x('name')`.
   dynamic call(dynamic attr) {
     return GetField(this, attr);
   }
 }
 
 //TODO write pretty compose functions
+/// A term that combines booleans, such as [And].
 class RqlBoolOperQuery extends RqlQuery {
   RqlBoolOperQuery([super.args, super.optargs]);
 }
 
+/// A term that combines values with an operator, such as [Add].
 class RqlBiOperQuery extends RqlQuery {
   RqlBiOperQuery([super.args, super.optargs]);
 }
 
+/// A term that compares values, such as [Eq].
 class RqlBiCompareOperQuery extends RqlBiOperQuery {
   RqlBiCompareOperQuery([super.args, super.optargs]);
 }
 
+/// A term that starts a query, such as [Now].
 class RqlTopLevelQuery extends RqlQuery {
   RqlTopLevelQuery([super.args, super.optargs]);
 }
 
+/// A term that applies a command to another query, such as [Filter].
 class RqlMethodQuery extends RqlQuery {
   RqlMethodQuery([super.args, super.optargs]);
 }
 
+/// A term that takes a part of another query, such as [GetField].
 class RqlBracketQuery extends RqlMethodQuery {
   RqlBracketQuery([super.args, super.optargs]);
 }
 
+/// A plain value: `null`, a bool, a number or a string.
 class Datum extends RqlQuery {
+  /// The value.
   dynamic data;
 
+  /// Wraps the value [val].
   Datum(dynamic val) : super(null, null) {
     data = val;
   }
@@ -840,6 +1183,7 @@ class Datum extends RqlQuery {
   }
 }
 
+/// An array, from a Dart list in [RethinkDb.expr].
 class MakeArray extends RqlQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.MAKE_ARRAY;
@@ -847,6 +1191,7 @@ class MakeArray extends RqlQuery {
   MakeArray(super.args);
 }
 
+/// An object, from a Dart map in [RethinkDb.expr].
 class MakeObj extends RqlQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.MAKE_OBJ;
@@ -863,6 +1208,7 @@ class MakeObj extends RqlQuery {
   }
 }
 
+/// An argument of a [Func].
 class Var extends RqlQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.VAR;
@@ -873,6 +1219,7 @@ class Var extends RqlQuery {
   call(dynamic attr) => GetField(this, attr);
 }
 
+/// The term of [RethinkDb.js].
 class JavaScript extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.JAVASCRIPT;
@@ -880,6 +1227,7 @@ class JavaScript extends RqlTopLevelQuery {
   JavaScript(dynamic args, [Map? optargs]) : super([args], optargs);
 }
 
+/// The term of [RethinkDb.http].
 class Http extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.HTTP;
@@ -887,6 +1235,7 @@ class Http extends RqlTopLevelQuery {
   Http(dynamic args, [Map? optargs]) : super([args], optargs);
 }
 
+/// The term of [RethinkDb.error].
 class UserError extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.ERROR;
@@ -894,18 +1243,22 @@ class UserError extends RqlTopLevelQuery {
   UserError(dynamic args, [Map? optargs]) : super([args], optargs);
 }
 
+/// The term of [RethinkDb.random].
 class Random extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.RANDOM;
 
   Random(Map? optargs) : super(null, optargs ?? {});
 
+  /// A random number from 0 up to [left].
   Random.leftBound(dynamic left, Map? optargs) : super([left], optargs ?? {});
 
+  /// A random number from [left] up to [right].
   Random.rightBound(dynamic left, dynamic right, Map? optargs)
     : super([left, right], optargs ?? {});
 }
 
+/// The term of [RqlQuery.changes].
 class Changes extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.CHANGES;
@@ -913,6 +1266,7 @@ class Changes extends RqlMethodQuery {
   Changes([dynamic arg, Map? opts]) : super([arg], opts);
 }
 
+/// The term of [RqlQuery.fold].
 class Fold extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.FOLD;
@@ -921,6 +1275,7 @@ class Fold extends RqlMethodQuery {
     : super([seq, base, func], opts);
 }
 
+/// The term of [DB.grant] and [Table.grant].
 class Grant extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.GRANT;
@@ -929,6 +1284,7 @@ class Grant extends RqlMethodQuery {
     : super([scope, user], options);
 }
 
+/// The term of [RqlQuery.rqlDefault].
 class Default extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DEFAULT;
@@ -936,6 +1292,7 @@ class Default extends RqlMethodQuery {
   Default(dynamic obj, dynamic value) : super([obj, value]);
 }
 
+/// The term of [RethinkDb.row].
 class ImplicitVar extends RqlQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.IMPLICIT_VAR;
@@ -946,6 +1303,7 @@ class ImplicitVar extends RqlQuery {
   call(dynamic attr) => GetField(this, attr);
 }
 
+/// The term of [RethinkDb.eq] and [RqlQuery.eq].
 class Eq extends RqlBiCompareOperQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.EQ;
@@ -953,6 +1311,7 @@ class Eq extends RqlBiCompareOperQuery {
   Eq(super.numbers);
 }
 
+/// The term of [RethinkDb.ne] and [RqlQuery.ne].
 class Ne extends RqlBiCompareOperQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.NE;
@@ -960,6 +1319,7 @@ class Ne extends RqlBiCompareOperQuery {
   Ne(super.numbers);
 }
 
+/// The term of [RethinkDb.lt] and [RqlQuery.lt].
 class Lt extends RqlBiCompareOperQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.LT;
@@ -967,6 +1327,7 @@ class Lt extends RqlBiCompareOperQuery {
   Lt(super.numbers);
 }
 
+/// The term of [RethinkDb.le] and [RqlQuery.le].
 class Le extends RqlBiCompareOperQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.LE;
@@ -974,6 +1335,7 @@ class Le extends RqlBiCompareOperQuery {
   Le(super.numbers);
 }
 
+/// The term of [RethinkDb.gt] and [RqlQuery.gt].
 class Gt extends RqlBiCompareOperQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.GT;
@@ -981,6 +1343,7 @@ class Gt extends RqlBiCompareOperQuery {
   Gt(super.numbers);
 }
 
+/// The term of [RethinkDb.ge] and [RqlQuery.ge].
 class Ge extends RqlBiCompareOperQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.GE;
@@ -988,6 +1351,7 @@ class Ge extends RqlBiCompareOperQuery {
   Ge(super.numbers);
 }
 
+/// The term of [RethinkDb.not] and [RqlQuery.not].
 class Not extends RqlQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.NOT;
@@ -995,6 +1359,7 @@ class Not extends RqlQuery {
   Not([dynamic args]) : super([args]);
 }
 
+/// The term of [RethinkDb.add] and [RqlQuery.add].
 class Add extends RqlBiOperQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.ADD;
@@ -1002,6 +1367,7 @@ class Add extends RqlBiOperQuery {
   Add(super.objects);
 }
 
+/// The term of [RethinkDb.sub] and [RqlQuery.sub].
 class Sub extends RqlBiOperQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.SUB;
@@ -1009,6 +1375,7 @@ class Sub extends RqlBiOperQuery {
   Sub(super.numbers);
 }
 
+/// The term of [RethinkDb.mul] and [RqlQuery.mul].
 class Mul extends RqlBiOperQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.MUL;
@@ -1016,6 +1383,7 @@ class Mul extends RqlBiOperQuery {
   Mul(super.numbers);
 }
 
+/// The term of [RethinkDb.div] and [RqlQuery.div].
 class Div extends RqlBiOperQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DIV;
@@ -1023,6 +1391,7 @@ class Div extends RqlBiOperQuery {
   Div(super.numbers);
 }
 
+/// The term of [RqlQuery.mod].
 class Mod extends RqlBiOperQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.MOD;
@@ -1030,6 +1399,7 @@ class Mod extends RqlBiOperQuery {
   Mod(dynamic modable, dynamic obj) : super([modable, obj]);
 }
 
+/// The term of [RqlQuery.append].
 class Append extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.APPEND;
@@ -1037,6 +1407,7 @@ class Append extends RqlMethodQuery {
   Append(dynamic ar, dynamic val) : super([ar, val]);
 }
 
+/// The term of [RqlQuery.floor].
 class Floor extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.FLOOR;
@@ -1044,6 +1415,7 @@ class Floor extends RqlMethodQuery {
   Floor(dynamic ar) : super([ar]);
 }
 
+/// The term of [RqlQuery.ceil].
 class Ceil extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.CEIL;
@@ -1051,6 +1423,7 @@ class Ceil extends RqlMethodQuery {
   Ceil(dynamic ar) : super([ar]);
 }
 
+/// The term of [RqlQuery.round].
 class Round extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.ROUND;
@@ -1058,6 +1431,7 @@ class Round extends RqlMethodQuery {
   Round(dynamic ar) : super([ar]);
 }
 
+/// The term of [RqlQuery.prepend].
 class Prepend extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.PREPEND;
@@ -1065,6 +1439,7 @@ class Prepend extends RqlMethodQuery {
   Prepend(dynamic ar, dynamic val) : super([ar, val]);
 }
 
+/// The term of [RqlQuery.difference].
 class Difference extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DIFFERENCE;
@@ -1072,6 +1447,7 @@ class Difference extends RqlMethodQuery {
   Difference(dynamic diffable, dynamic ar) : super([diffable, ar]);
 }
 
+/// The term of [RqlQuery.setInsert].
 class SetInsert extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.SET_INSERT;
@@ -1079,6 +1455,7 @@ class SetInsert extends RqlMethodQuery {
   SetInsert(dynamic ar, dynamic val) : super([ar, val]);
 }
 
+/// The term of [RqlQuery.setUnion].
 class SetUnion extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.SET_UNION;
@@ -1086,6 +1463,7 @@ class SetUnion extends RqlMethodQuery {
   SetUnion(dynamic un, dynamic val) : super([un, val]);
 }
 
+/// The term of [RqlQuery.setIntersection].
 class SetIntersection extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.SET_INTERSECTION;
@@ -1093,6 +1471,7 @@ class SetIntersection extends RqlMethodQuery {
   SetIntersection(dynamic inter, dynamic ar) : super([inter, ar]);
 }
 
+/// The term of [RqlQuery.setDifference].
 class SetDifference extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.SET_DIFFERENCE;
@@ -1100,6 +1479,7 @@ class SetDifference extends RqlMethodQuery {
   SetDifference(dynamic diff, dynamic ar) : super([diff, ar]);
 }
 
+/// The term of [RqlQuery.slice].
 class Slice extends RqlBracketQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.SLICE;
@@ -1108,6 +1488,7 @@ class Slice extends RqlBracketQuery {
     : super([selection, start, end], options);
 }
 
+/// The term of [RqlQuery.skip].
 class Skip extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.SKIP;
@@ -1115,6 +1496,7 @@ class Skip extends RqlMethodQuery {
   Skip(dynamic selection, int number) : super([selection, number]);
 }
 
+/// The term of [RqlQuery.limit].
 class Limit extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.LIMIT;
@@ -1122,6 +1504,7 @@ class Limit extends RqlMethodQuery {
   Limit(dynamic selection, int number) : super([selection, number]);
 }
 
+/// The term of [RqlQuery.getField].
 class GetField extends RqlBracketQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.BRACKET;
@@ -1129,6 +1512,7 @@ class GetField extends RqlBracketQuery {
   GetField(dynamic obj, dynamic field) : super([obj, field]);
 }
 
+/// The term of [RqlQuery.contains].
 class Contains extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.CONTAINS;
@@ -1136,6 +1520,7 @@ class Contains extends RqlMethodQuery {
   Contains(dynamic tbl, dynamic items) : super([tbl, items]);
 }
 
+/// The term of [RqlQuery.hasFields].
 class HasFields extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.HAS_FIELDS;
@@ -1143,6 +1528,7 @@ class HasFields extends RqlMethodQuery {
   HasFields(dynamic obj, dynamic items) : super([obj, items]);
 }
 
+/// The term of [RqlQuery.withFields].
 class WithFields extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.WITH_FIELDS;
@@ -1150,6 +1536,7 @@ class WithFields extends RqlMethodQuery {
   WithFields(dynamic obj, dynamic fields) : super([obj, fields]);
 }
 
+/// The term of [RqlQuery.keys].
 class Keys extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.KEYS;
@@ -1157,6 +1544,7 @@ class Keys extends RqlMethodQuery {
   Keys(dynamic obj) : super([obj]);
 }
 
+/// The term of [RqlQuery.values].
 class Values extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.VALUES;
@@ -1164,6 +1552,7 @@ class Values extends RqlMethodQuery {
   Values(dynamic obj) : super([obj]);
 }
 
+/// The term of [RethinkDb.object].
 class RqlObject extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.OBJECT;
@@ -1171,6 +1560,7 @@ class RqlObject extends RqlMethodQuery {
   RqlObject(super.args);
 }
 
+/// The term of [RqlQuery.pluck].
 class Pluck extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.PLUCK;
@@ -1178,6 +1568,7 @@ class Pluck extends RqlMethodQuery {
   Pluck(super.items);
 }
 
+/// The term of [RqlQuery.without].
 class Without extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.WITHOUT;
@@ -1185,6 +1576,7 @@ class Without extends RqlMethodQuery {
   Without(super.items);
 }
 
+/// The term of [RqlQuery.merge].
 class Merge extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.MERGE;
@@ -1192,6 +1584,7 @@ class Merge extends RqlMethodQuery {
   Merge(super.objects);
 }
 
+/// The term of [RqlQuery.between].
 class Between extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.BETWEEN;
@@ -1200,25 +1593,37 @@ class Between extends RqlMethodQuery {
     : super([tbl, lower, upper], options);
 }
 
+/// A database, from [RethinkDb.db].
 class DB extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DB;
 
   DB(String dbName) : super([dbName]);
 
+  /// Lists the names of the tables of this database.
   TableList tableList() => TableList(this);
 
+  /// Creates the table [tableName] in this database. See
+  /// [RethinkDb.tableCreate].
   TableCreate tableCreate(String tableName, [Map? options]) =>
       TableCreate.fromDB(this, tableName, options);
 
+  /// Deletes the table [tableName] of this database with all its data.
   TableDrop tableDrop(String tableName) => TableDrop.fromDB(this, tableName);
 
+  /// References the table [tableName] of this database. See [RethinkDb.table].
   Table table(String tableName, [Map? options]) =>
       Table.fromDB(this, tableName, options);
 
+  /// Sets the permissions of [user] on this database.
+  ///
+  /// Refused by RethinkDB 2.4, as the query sends the permissions in [options]
+  /// as options of the command. Write to the `permissions` table of the
+  /// `rethinkdb` database instead.
   Grant grant(String user, [Map? options]) => Grant(this, user, options);
 }
 
+/// The term of [RethinkDb.rqlDo] and [RqlQuery.rqlDo].
 class FunCall extends RqlQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.FUNCALL;
@@ -1243,6 +1648,8 @@ class FunCall extends RqlQuery {
   }
 }
 
+/// The callable that [Table.getAll] returns, which lets it take any number of
+/// arguments.
 class GetAllFunction extends RqlQuery {
   final Table _table;
 
@@ -1266,6 +1673,8 @@ class GetAllFunction extends RqlQuery {
   }
 }
 
+/// The callable that [Table.indexStatus] returns, which lets it take any number
+/// of arguments.
 class IndexStatusFunction extends RqlQuery {
   final Table _table;
 
@@ -1287,6 +1696,8 @@ class IndexStatusFunction extends RqlQuery {
   }
 }
 
+/// The callable that [Table.indexWait] returns, which lets it take any number
+/// of arguments.
 class IndexWaitFunction extends RqlQuery {
   final Table _table;
 
@@ -1308,22 +1719,49 @@ class IndexWaitFunction extends RqlQuery {
   }
 }
 
+/// A table, from [RethinkDb.table] or [DB.table].
 class Table extends RqlQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.TABLE;
 
   Table(String tableName, [Map? options]) : super([tableName], options);
 
+  /// References the table [tableName] of the database [db].
   Table.fromDB(DB db, String tableName, [Map? options])
     : super([db, tableName], options);
 
+  /// Inserts [records], a document or a list of them, into this table. A
+  /// document without a primary key gets a random UUID, listed in the
+  /// `generated_keys` of the result.
+  ///
+  /// [options] can have `durability`, `return_changes` and `conflict`, which
+  /// tells what to do when a document with the same key exists: `error` (the
+  /// default), `replace`, `update`, or a function of the key, the old and the
+  /// new document that returns the one to store.
+  ///
+  /// The result counts the documents that were `inserted`, `replaced`, `errors`
+  /// and so on. A key that exists is an error in the result, not an exception.
   Insert insert(dynamic records, [Map? options]) =>
       Insert(this, records, options);
 
+  /// Sets the permissions of [user] on this table.
+  ///
+  /// Refused by RethinkDB 2.4, as the query sends the permissions in [options]
+  /// as options of the command. Write to the `permissions` table of the
+  /// `rethinkdb` database instead.
   Grant grant(dynamic user, [Map? options]) => Grant(this, user, options);
 
+  /// Lists the names of the secondary indexes of this table.
   IndexList indexList() => IndexList(this);
 
+  /// Creates the secondary index [indexName] on this table.
+  ///
+  /// It indexes the field [indexName], unless [indexFunction] gives other
+  /// values: a function of the document, an expression with [RethinkDb.row], or
+  /// a list of these for a compound index. [options], which can take the place
+  /// of [indexFunction], can have `multi` and `geo`.
+  ///
+  /// The index is built in the background: run [indexWait] before using it.
   IndexCreate indexCreate(
     String indexName, [
     dynamic indexFunction,
@@ -1342,20 +1780,34 @@ class Table extends RqlQuery {
     );
   }
 
+  /// Deletes the secondary index [indexName] of this table.
   IndexDrop indexDrop(String indexName) => IndexDrop(this, indexName);
 
+  /// Renames the secondary index [oldName] of this table to [newName]. With
+  /// `overwrite: true` in [options], it replaces an index that has that name.
   IndexRename indexRename(String oldName, String newName, [Map? options]) =>
       IndexRename(this, oldName, newName, options);
 
+  /// The status of the indexes given, or of all indexes of this table:
+  /// `x.indexStatus('age')`. Each has a `ready`.
   dynamic get indexStatus => IndexStatusFunction(this);
 
+  /// Waits until the indexes given, or all indexes of this table, are ready,
+  /// and returns their status: `x.indexWait('age')`.
   dynamic get indexWait => IndexWaitFunction(this);
 
   @override
   Update update(args, [options]) => Update(this, _funcWrap(args, 1), options);
 
+  /// Waits until the writes to this table with `soft` durability are on disk.
   Sync sync() => Sync(this);
 
+  /// The documents with any of the keys given, as in `x.getAll(1, 2)`. To use a
+  /// secondary index, give it last:
+  ///
+  /// ```dart
+  /// r.table('users').getAll(20, 30, {'index': 'age'})
+  /// ```
   dynamic get getAll => GetAllFunction(this);
 
   @override
@@ -1363,6 +1815,7 @@ class Table extends RqlQuery {
       InnerJoin(this, otherSequence, predicate);
 }
 
+/// The term of [RqlQuery.get].
 class Get extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.GET;
@@ -1375,6 +1828,7 @@ class Get extends RqlMethodQuery {
   }
 }
 
+/// The term of [Table.getAll].
 class GetAll extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.GET_ALL;
@@ -1387,6 +1841,7 @@ class GetAll extends RqlMethodQuery {
   }
 }
 
+/// The term of [RqlQuery.reduce].
 class Reduce extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.REDUCE;
@@ -1395,6 +1850,7 @@ class Reduce extends RqlMethodQuery {
     : super([seq, reductionFunction], base);
 }
 
+/// The term of [RethinkDb.sum] and [RqlQuery.sum].
 class Sum extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.SUM;
@@ -1402,6 +1858,7 @@ class Sum extends RqlMethodQuery {
   Sum(dynamic obj, List? args) : super([obj, args]);
 }
 
+/// The term of [RethinkDb.avg] and [RqlQuery.avg].
 class Avg extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.AVG;
@@ -1409,6 +1866,7 @@ class Avg extends RqlMethodQuery {
   Avg(dynamic obj, List? args) : super([obj, args]);
 }
 
+/// The term of [RqlQuery.min].
 class Min extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.MIN;
@@ -1416,6 +1874,7 @@ class Min extends RqlMethodQuery {
   Min(dynamic obj, List? args) : super([obj, args]);
 }
 
+/// The term of [RqlQuery.max].
 class Max extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.MAX;
@@ -1423,6 +1882,7 @@ class Max extends RqlMethodQuery {
   Max(dynamic obj, List? args) : super([obj, args]);
 }
 
+/// The term of [RethinkDb.map] and [RqlQuery.map].
 class RqlMap extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.MAP;
@@ -1440,6 +1900,7 @@ class RqlMap extends RqlMethodQuery {
   }
 }
 
+/// The term of [RqlQuery.filter].
 class Filter extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.FILTER;
@@ -1448,6 +1909,7 @@ class Filter extends RqlMethodQuery {
     : super([selection, predicate], options);
 }
 
+/// The term of [RqlQuery.concatMap].
 class ConcatMap extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.CONCAT_MAP;
@@ -1456,6 +1918,7 @@ class ConcatMap extends RqlMethodQuery {
     : super([seq, mappingFunction]);
 }
 
+/// The term of [RqlQuery.orderBy].
 class OrderBy extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.ORDER_BY;
@@ -1463,6 +1926,7 @@ class OrderBy extends RqlMethodQuery {
   OrderBy(super.args, [super.options]);
 }
 
+/// The term of [RqlQuery.distinct].
 class Distinct extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DISTINCT;
@@ -1470,6 +1934,7 @@ class Distinct extends RqlMethodQuery {
   Distinct(dynamic sequence) : super([sequence]);
 }
 
+/// The term of [RqlQuery.count].
 class Count extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.COUNT;
@@ -1477,13 +1942,36 @@ class Count extends RqlMethodQuery {
   Count([dynamic seq, dynamic filter]) : super([seq, filter]);
 }
 
+/// The term of [RqlQuery.union].
 class Union extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.UNION;
 
-  Union(dynamic first, dynamic second) : super([first, second]);
+  /// Joins [first] and the sequences in the list [others].
+  Union(dynamic first, List others, [Map? options])
+    : super([first, ..._sequences(others)], options);
+
+  /// The arguments of a union as sequences: those that are plain values, such
+  /// as documents, are put in a list.
+  static List _sequences(List others) {
+    List sequences = [];
+    List? values;
+    for (var other in others) {
+      if (other is List ||
+          (other is RqlQuery && other is! Datum && other is! MakeObj)) {
+        sequences.add(other);
+        values = null;
+      } else if (values == null) {
+        sequences.add(values = [other]);
+      } else {
+        values.add(other);
+      }
+    }
+    return sequences;
+  }
 }
 
+/// The term of [RqlQuery.nth].
 class Nth extends RqlBracketQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.NTH;
@@ -1491,6 +1979,7 @@ class Nth extends RqlBracketQuery {
   Nth(dynamic selection, int? index) : super([selection, index]);
 }
 
+/// The term of [RqlQuery.match].
 class Match extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.MATCH;
@@ -1498,6 +1987,7 @@ class Match extends RqlMethodQuery {
   Match(dynamic obj, dynamic regex) : super([obj, regex]);
 }
 
+/// The term of [RqlQuery.split].
 class Split extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.SPLIT;
@@ -1506,6 +1996,7 @@ class Split extends RqlMethodQuery {
     : super([tbl, obj, maxSplits]);
 }
 
+/// The term of [RqlQuery.upcase].
 class Upcase extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.UPCASE;
@@ -1513,6 +2004,7 @@ class Upcase extends RqlMethodQuery {
   Upcase(dynamic obj) : super([obj]);
 }
 
+/// The term of [RqlQuery.downcase].
 class Downcase extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DOWNCASE;
@@ -1520,6 +2012,7 @@ class Downcase extends RqlMethodQuery {
   Downcase(dynamic obj) : super([obj]);
 }
 
+/// The positions of an item in a sequence. No method makes this term.
 class OffsetsOf extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.OFFSETS_OF;
@@ -1527,6 +2020,7 @@ class OffsetsOf extends RqlMethodQuery {
   OffsetsOf(int? seq, int? index) : super([seq, index]);
 }
 
+/// The term of [RqlQuery.isEmpty].
 class IsEmpty extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.IS_EMPTY;
@@ -1534,6 +2028,7 @@ class IsEmpty extends RqlMethodQuery {
   IsEmpty(dynamic selection) : super([selection]);
 }
 
+/// The term of [RqlQuery.group].
 class Group extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.GROUP;
@@ -1542,6 +2037,7 @@ class Group extends RqlMethodQuery {
     : super([obj, ...groups], options);
 }
 
+/// The term of [RqlQuery.innerJoin].
 class InnerJoin extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.INNER_JOIN;
@@ -1550,6 +2046,7 @@ class InnerJoin extends RqlMethodQuery {
     : super([first, second, predicate]);
 }
 
+/// The term of [RqlQuery.outerJoin].
 class OuterJoin extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.OUTER_JOIN;
@@ -1558,6 +2055,7 @@ class OuterJoin extends RqlMethodQuery {
     : super([first, second, predicate]);
 }
 
+/// The term of [RqlQuery.eqJoin].
 class EqJoin extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.EQ_JOIN;
@@ -1566,6 +2064,7 @@ class EqJoin extends RqlMethodQuery {
     : super([first, second, predicate], options);
 }
 
+/// The term of [RqlQuery.zip].
 class Zip extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.ZIP;
@@ -1573,6 +2072,7 @@ class Zip extends RqlMethodQuery {
   Zip(dynamic seq) : super([seq]);
 }
 
+/// The term of [RqlQuery.coerceTo].
 class CoerceTo extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.COERCE_TO;
@@ -1580,6 +2080,7 @@ class CoerceTo extends RqlMethodQuery {
   CoerceTo(dynamic obj, String type) : super([obj, type]);
 }
 
+/// The term of [RqlQuery.ungroup].
 class Ungroup extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.UNGROUP;
@@ -1587,6 +2088,7 @@ class Ungroup extends RqlMethodQuery {
   Ungroup(dynamic obj) : super([obj]);
 }
 
+/// The term of [RqlQuery.typeOf].
 class TypeOf extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.TYPE_OF;
@@ -1594,6 +2096,7 @@ class TypeOf extends RqlMethodQuery {
   TypeOf(dynamic obj) : super([obj]);
 }
 
+/// The term of [RqlQuery.update].
 class Update extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.UPDATE;
@@ -1602,6 +2105,7 @@ class Update extends RqlMethodQuery {
     : super([tbl, expression], options);
 }
 
+/// The term of [RqlQuery.delete].
 class Delete extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DELETE;
@@ -1609,6 +2113,7 @@ class Delete extends RqlMethodQuery {
   Delete(dynamic selection, [Map? options]) : super([selection], options);
 }
 
+/// The term of [RqlQuery.replace].
 class Replace extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.REPLACE;
@@ -1617,6 +2122,7 @@ class Replace extends RqlMethodQuery {
     : super([table, expression], options);
 }
 
+/// The term of [Table.insert].
 class Insert extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.INSERT;
@@ -1625,6 +2131,7 @@ class Insert extends RqlMethodQuery {
     : super([table, records], options);
 }
 
+/// The term of [RethinkDb.dbCreate].
 class DbCreate extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DB_CREATE;
@@ -1632,6 +2139,7 @@ class DbCreate extends RqlTopLevelQuery {
   DbCreate(String dbName, [Map? options]) : super([dbName], options);
 }
 
+/// The term of [RethinkDb.dbDrop].
 class DbDrop extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DB_DROP;
@@ -1639,6 +2147,7 @@ class DbDrop extends RqlTopLevelQuery {
   DbDrop(String dbName, [Map? options]) : super([dbName], options);
 }
 
+/// The term of [RethinkDb.dbList].
 class DbList extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DB_LIST;
@@ -1646,37 +2155,45 @@ class DbList extends RqlTopLevelQuery {
   DbList() : super();
 }
 
+/// The term of [RethinkDb.range].
 class Range extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.RANGE;
 
   Range(int end) : super([end]);
 
+  /// A range without an end.
   Range.asStream() : super();
 
+  /// A range from [start] up to [end].
   Range.withStart(dynamic start, dynamic end) : super([start, end]);
 }
 
+/// The term of [RethinkDb.tableCreate].
 class TableCreate extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.TABLE_CREATE;
 
   TableCreate(dynamic table, [Map? options]) : super([table], options);
 
+  /// Creates [table] in the database [db].
   TableCreate.fromDB(dynamic db, dynamic table, [Map? options])
     : super([db, table], options);
 }
 
+/// The term of [RethinkDb.tableDrop].
 class TableDrop extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.TABLE_DROP;
 
   TableDrop(dynamic tbl, [Map? options]) : super([tbl], options);
 
+  /// Deletes the table [tbl] of the database [db].
   TableDrop.fromDB(dynamic db, dynamic tbl, [Map? options])
     : super([db, tbl], options);
 }
 
+/// The term of [RethinkDb.tableList].
 class TableList extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.TABLE_LIST;
@@ -1684,6 +2201,7 @@ class TableList extends RqlMethodQuery {
   TableList([dynamic db]) : super(db == null ? [] : [db]);
 }
 
+/// The term of [Table.indexCreate].
 class IndexCreate extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.INDEX_CREATE;
@@ -1691,6 +2209,7 @@ class IndexCreate extends RqlMethodQuery {
   IndexCreate(dynamic tbl, String index, [Map? options])
     : super([tbl, index], options);
 
+  /// An index of the values that [indexFunction] gives.
   IndexCreate.withIndexFunction(
     dynamic tbl,
     String index, [
@@ -1699,6 +2218,7 @@ class IndexCreate extends RqlMethodQuery {
   ]) : super([tbl, index, indexFunction], options);
 }
 
+/// The term of [Table.indexDrop].
 class IndexDrop extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.INDEX_DROP;
@@ -1706,6 +2226,7 @@ class IndexDrop extends RqlMethodQuery {
   IndexDrop(dynamic table, String index) : super([table, index]);
 }
 
+/// The term of [Table.indexRename].
 class IndexRename extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.INDEX_RENAME;
@@ -1714,6 +2235,7 @@ class IndexRename extends RqlMethodQuery {
     : super([table, oldName, newName], options);
 }
 
+/// The term of [Table.indexList].
 class IndexList extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.INDEX_LIST;
@@ -1721,24 +2243,31 @@ class IndexList extends RqlMethodQuery {
   IndexList(dynamic table) : super([table]);
 }
 
+/// The term of [Table.indexStatus].
 class IndexStatus extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.INDEX_STATUS;
 
   IndexStatus(dynamic tbl, dynamic indexList)
     : super([tbl, indexList is List ? Args(indexList) : indexList]);
+
+  /// The status of all indexes of [tbl].
   IndexStatus.all(dynamic tbl) : super([tbl]);
 }
 
+/// The term of [Table.indexWait].
 class IndexWait extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.INDEX_WAIT;
 
   IndexWait(dynamic tbl, dynamic indexList)
     : super([tbl, indexList is List ? Args(indexList) : indexList]);
+
+  /// Waits for all indexes of [tbl].
   IndexWait.all(dynamic tbl) : super([tbl]);
 }
 
+/// The term of [Table.sync].
 class Sync extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.SYNC;
@@ -1746,15 +2275,19 @@ class Sync extends RqlMethodQuery {
   Sync(dynamic table) : super([table]);
 }
 
+/// The term of [RethinkDb.branch].
 class Branch extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.BRANCH;
 
   Branch(dynamic predicate, dynamic trueBranch, dynamic falseBranch)
     : super([predicate, trueBranch, falseBranch]);
+
+  /// A branch whose tests and values are all in [args].
   Branch.fromArgs(Args args) : super([args]);
 }
 
+/// The term of [RethinkDb.or] and [RqlQuery.or].
 class Or extends RqlBoolOperQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.OR;
@@ -1762,6 +2295,7 @@ class Or extends RqlBoolOperQuery {
   Or(super.orables);
 }
 
+/// The term of [RethinkDb.and] and [RqlQuery.and].
 class And extends RqlBoolOperQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.AND;
@@ -1769,6 +2303,7 @@ class And extends RqlBoolOperQuery {
   And(super.andables);
 }
 
+/// The term of [RqlQuery.forEach].
 class ForEach extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.FOR_EACH;
@@ -1776,6 +2311,7 @@ class ForEach extends RqlMethodQuery {
   ForEach(dynamic obj, dynamic writeQuery) : super([obj, writeQuery]);
 }
 
+/// The term of [RqlQuery.info].
 class Info extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.INFO;
@@ -1783,6 +2319,7 @@ class Info extends RqlMethodQuery {
   Info(dynamic knowable) : super([knowable]);
 }
 
+/// The term of [RqlQuery.insertAt].
 class InsertAt extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.INSERT_AT;
@@ -1790,6 +2327,7 @@ class InsertAt extends RqlMethodQuery {
   InsertAt(dynamic ar, int index, dynamic value) : super([ar, index, value]);
 }
 
+/// The term of [RqlQuery.spliceAt].
 class SpliceAt extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.SPLICE_AT;
@@ -1797,6 +2335,7 @@ class SpliceAt extends RqlMethodQuery {
   SpliceAt(dynamic ar, int index, dynamic value) : super([ar, index, value]);
 }
 
+/// The term of [RqlQuery.deleteAt].
 class DeleteAt extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DELETE_AT;
@@ -1804,6 +2343,7 @@ class DeleteAt extends RqlMethodQuery {
   DeleteAt(dynamic ar, int index, dynamic value) : super([ar, index, value]);
 }
 
+/// The term of [RqlQuery.changeAt].
 class ChangeAt extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.CHANGE_AT;
@@ -1811,6 +2351,7 @@ class ChangeAt extends RqlMethodQuery {
   ChangeAt(dynamic ar, int index, dynamic value) : super([ar, index, value]);
 }
 
+/// The term of [RqlQuery.sample].
 class Sample extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.SAMPLE;
@@ -1818,12 +2359,14 @@ class Sample extends RqlMethodQuery {
   Sample(dynamic selection, int i) : super([selection, i]);
 }
 
+/// The term of [RethinkDb.uuid].
 class Uuid extends RqlQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.UUID;
   Uuid(dynamic str) : super(str == null ? [] : [str]);
 }
 
+/// The term of [RethinkDb.json].
 class Json extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.JSON;
@@ -1831,6 +2374,7 @@ class Json extends RqlTopLevelQuery {
   Json(String jsonString, [Map? options]) : super([jsonString], options);
 }
 
+/// The term of [RethinkDb.args] and [RqlQuery.args].
 class Args extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.ARGS;
@@ -1838,6 +2382,7 @@ class Args extends RqlTopLevelQuery {
   Args(List array) : super([array]);
 }
 
+/// The term of [RqlQuery.toISO8601].
 class ToISO8601 extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.TO_ISO8601;
@@ -1845,6 +2390,7 @@ class ToISO8601 extends RqlMethodQuery {
   ToISO8601(dynamic obj) : super([obj]);
 }
 
+/// The term of [RqlQuery.during].
 class During extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DURING;
@@ -1853,6 +2399,7 @@ class During extends RqlMethodQuery {
     : super([obj, start, end], options);
 }
 
+/// The term of [RqlQuery.date].
 class Date extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DATE;
@@ -1860,6 +2407,7 @@ class Date extends RqlMethodQuery {
   Date(dynamic obj) : super([obj]);
 }
 
+/// The term of [RqlQuery.timeOfDay].
 class TimeOfDay extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.TIME_OF_DAY;
@@ -1867,6 +2415,7 @@ class TimeOfDay extends RqlMethodQuery {
   TimeOfDay(dynamic obj) : super([obj]);
 }
 
+/// The term of [RqlQuery.timezone].
 class Timezone extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.TIMEZONE;
@@ -1874,6 +2423,7 @@ class Timezone extends RqlMethodQuery {
   Timezone(dynamic zone) : super([zone]);
 }
 
+/// The term of [RqlQuery.year].
 class Year extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.YEAR;
@@ -1881,6 +2431,7 @@ class Year extends RqlMethodQuery {
   Year(dynamic year) : super([year]);
 }
 
+/// The term of [RqlQuery.month].
 class Month extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.MONTH;
@@ -1888,6 +2439,7 @@ class Month extends RqlMethodQuery {
   Month(dynamic month) : super([month]);
 }
 
+/// The term of [RqlQuery.day].
 class Day extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DAY;
@@ -1895,6 +2447,7 @@ class Day extends RqlMethodQuery {
   Day(dynamic day) : super([day]);
 }
 
+/// The term of [RqlQuery.dayOfWeek].
 class DayOfWeek extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DAY_OF_WEEK;
@@ -1902,6 +2455,7 @@ class DayOfWeek extends RqlMethodQuery {
   DayOfWeek(dynamic dow) : super([dow]);
 }
 
+/// The term of [RqlQuery.dayOfYear].
 class DayOfYear extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DAY_OF_YEAR;
@@ -1909,6 +2463,7 @@ class DayOfYear extends RqlMethodQuery {
   DayOfYear(dynamic doy) : super([doy]);
 }
 
+/// The term of [RqlQuery.hours].
 class Hours extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.HOURS;
@@ -1916,6 +2471,7 @@ class Hours extends RqlMethodQuery {
   Hours(dynamic hours) : super([hours]);
 }
 
+/// The term of [RqlQuery.minutes].
 class Minutes extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.MINUTES;
@@ -1923,6 +2479,7 @@ class Minutes extends RqlMethodQuery {
   Minutes(dynamic minutes) : super([minutes]);
 }
 
+/// The term of [RqlQuery.seconds].
 class Seconds extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.SECONDS;
@@ -1930,21 +2487,26 @@ class Seconds extends RqlMethodQuery {
   Seconds(dynamic seconds) : super([seconds]);
 }
 
+/// The term of [RethinkDb.binary] and [RqlQuery.binary].
 class Binary extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.BINARY;
   Binary(dynamic data) : super([data]);
 }
 
+/// The term of [RethinkDb.time].
 class Time extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.TIME;
 
   Time(Args args) : super([args]);
 
+  /// A time to the hour, which RethinkDB 2.4 refuses: it needs the seconds too.
   Time.withHour(int year, int month, int day, String timezone, int hour)
     : super([year, month, day, hour, timezone]);
 
+  /// A time to the minute, which RethinkDB 2.4 refuses: it needs the seconds
+  /// too.
   Time.withMinute(
     int year,
     int month,
@@ -1954,6 +2516,7 @@ class Time extends RqlTopLevelQuery {
     int minute,
   ) : super([year, month, day, hour, minute, timezone]);
 
+  /// A time to the second.
   Time.withSecond(
     int year,
     int month,
@@ -1965,6 +2528,7 @@ class Time extends RqlTopLevelQuery {
   ) : super([year, month, day, hour, minute, second, timezone]);
 }
 
+/// The term of [RethinkDb.ISO8601].
 class RqlISO8601 extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.ISO8601;
@@ -1973,6 +2537,7 @@ class RqlISO8601 extends RqlTopLevelQuery {
     : super([strTime], {"default_timezone": defaultTimeZone});
 }
 
+/// The term of [RethinkDb.epochTime].
 class EpochTime extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.EPOCH_TIME;
@@ -1980,6 +2545,7 @@ class EpochTime extends RqlTopLevelQuery {
   EpochTime(dynamic eptime) : super([eptime]);
 }
 
+/// The term of [RethinkDb.now].
 class Now extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.NOW;
@@ -1987,6 +2553,7 @@ class Now extends RqlTopLevelQuery {
   Now() : super();
 }
 
+/// The term of [RqlQuery.inTimezone].
 class InTimezone extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.IN_TIMEZONE;
@@ -1994,6 +2561,7 @@ class InTimezone extends RqlMethodQuery {
   InTimezone(dynamic zoneable, dynamic tz) : super([zoneable, tz]);
 }
 
+/// The term of [RqlQuery.toEpochTime].
 class ToEpochTime extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.TO_EPOCH_TIME;
@@ -2001,12 +2569,30 @@ class ToEpochTime extends RqlMethodQuery {
   ToEpochTime(dynamic obj) : super([obj]);
 }
 
+/// A Dart function converted to a function of the query language. It runs once,
+/// when the query is built, with queries that stand for its arguments.
+///
+/// Most methods convert functions by themselves. A few, such as [RqlQuery.fold]
+/// and [RqlQuery.innerJoin], need the function to be wrapped in this with its
+/// number of arguments:
+///
+/// ```dart
+/// Func((acc, x) => acc.add(x), 2)
+/// ```
 class Func extends RqlQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.FUNC;
+
+  /// The Dart function, which builds the body from its arguments.
   Function fun;
+
+  /// The number of arguments of [fun].
   int argsCount;
+
+  /// The number of the next argument, as each one in a query needs its own.
   static int nextId = 0;
+
+  /// Converts [fun], which takes [argsCount] arguments.
   Func(this.fun, this.argsCount) : super(null, null) {
     List<Var> vrs = [];
     List<int> vrids = [];
@@ -2021,6 +2607,7 @@ class Func extends RqlQuery {
   }
 }
 
+/// The term of [RethinkDb.asc].
 class Asc extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.ASC;
@@ -2028,6 +2615,7 @@ class Asc extends RqlTopLevelQuery {
   Asc(dynamic obj) : super([obj]);
 }
 
+/// The term of [RethinkDb.desc].
 class Desc extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DESC;
@@ -2035,6 +2623,7 @@ class Desc extends RqlTopLevelQuery {
   Desc(dynamic attr) : super([attr]);
 }
 
+/// The term of [RethinkDb.literal].
 class Literal extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.LITERAL;
@@ -2042,6 +2631,7 @@ class Literal extends RqlTopLevelQuery {
   Literal(dynamic attr) : super([attr]);
 }
 
+/// The term of [RethinkDb.circle].
 class Circle extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.CIRCLE;
@@ -2050,6 +2640,7 @@ class Circle extends RqlTopLevelQuery {
     : super([point, radius], options);
 }
 
+/// The term of [RethinkDb.distance] and [RqlQuery.distance].
 class Distance extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DISTANCE;
@@ -2058,6 +2649,7 @@ class Distance extends RqlMethodQuery {
     : super([obj, geo], options);
 }
 
+/// The term of [RqlQuery.fill].
 class Fill extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.FILL;
@@ -2065,6 +2657,7 @@ class Fill extends RqlMethodQuery {
   Fill(dynamic obj) : super([obj]);
 }
 
+/// The term of [RethinkDb.geojson].
 class GeoJson extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.GEOJSON;
@@ -2072,6 +2665,7 @@ class GeoJson extends RqlTopLevelQuery {
   GeoJson(Map geoJson) : super([geoJson]);
 }
 
+/// The term of [RqlQuery.toGeojson].
 class ToGeoJson extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.TO_GEOJSON;
@@ -2079,6 +2673,7 @@ class ToGeoJson extends RqlMethodQuery {
   ToGeoJson(dynamic obj) : super([obj]);
 }
 
+/// The term of [RqlQuery.getIntersecting].
 class GetIntersecting extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.GET_INTERSECTING;
@@ -2087,6 +2682,7 @@ class GetIntersecting extends RqlMethodQuery {
     : super([table, geo], options);
 }
 
+/// The term of [RqlQuery.getNearest].
 class GetNearest extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.GET_NEAREST;
@@ -2095,6 +2691,7 @@ class GetNearest extends RqlMethodQuery {
     : super([table, point], options);
 }
 
+/// The term of [RqlQuery.includes].
 class Includes extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.INCLUDES;
@@ -2102,6 +2699,7 @@ class Includes extends RqlMethodQuery {
   Includes(dynamic obj, dynamic geo) : super([obj, geo]);
 }
 
+/// The term of [RqlQuery.intersects].
 class Intersects extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.INTERSECTS;
@@ -2109,6 +2707,7 @@ class Intersects extends RqlMethodQuery {
   Intersects(dynamic obj, dynamic geo) : super([obj, geo]);
 }
 
+/// The term of [RethinkDb.line].
 class Line extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.LINE;
@@ -2116,6 +2715,7 @@ class Line extends RqlTopLevelQuery {
   Line(super.points);
 }
 
+/// The term of [RethinkDb.point].
 class Point extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.POINT;
@@ -2123,6 +2723,7 @@ class Point extends RqlTopLevelQuery {
   Point(num long, num lat) : super([long, lat]);
 }
 
+/// The term of [RethinkDb.polygon].
 class Polygon extends RqlTopLevelQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.POLYGON;
@@ -2130,6 +2731,7 @@ class Polygon extends RqlTopLevelQuery {
   Polygon(super.points);
 }
 
+/// The term of [RqlQuery.polygonSub].
 class PolygonSub extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.POLYGON_SUB;
@@ -2137,6 +2739,7 @@ class PolygonSub extends RqlMethodQuery {
   PolygonSub(dynamic poly1, dynamic poly2) : super([poly1, poly2]);
 }
 
+/// The term of [RqlQuery.config].
 class Config extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.CONFIG;
@@ -2144,6 +2747,7 @@ class Config extends RqlMethodQuery {
   Config(dynamic obj) : super([obj]);
 }
 
+/// The term of [RqlQuery.rebalance].
 class Rebalance extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.REBALANCE;
@@ -2151,6 +2755,7 @@ class Rebalance extends RqlMethodQuery {
   Rebalance(dynamic obj) : super([obj]);
 }
 
+/// The term of [RqlQuery.reconfigure].
 class Reconfigure extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.RECONFIGURE;
@@ -2158,6 +2763,7 @@ class Reconfigure extends RqlMethodQuery {
   Reconfigure(dynamic obj, Map? options) : super([obj], options);
 }
 
+/// The term of [RqlQuery.status].
 class Status extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.STATUS;
@@ -2165,6 +2771,7 @@ class Status extends RqlMethodQuery {
   Status(dynamic obj) : super([obj]);
 }
 
+/// The term of [RqlQuery.wait].
 class Wait extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.WAIT;
@@ -2172,6 +2779,7 @@ class Wait extends RqlMethodQuery {
   Wait(dynamic obj, [Map? options]) : super([obj], options);
 }
 
+/// A day of the week or a month, such as [RethinkDb.monday].
 class RqlTimeName extends RqlQuery {
   final p.Term_TermType? _tt;
 
@@ -2181,6 +2789,7 @@ class RqlTimeName extends RqlQuery {
   RqlTimeName(this._tt) : super();
 }
 
+/// The lowest or highest key: [RethinkDb.minval] or [RethinkDb.maxval].
 class RqlConstant extends RqlQuery {
   final p.Term_TermType? _tt;
 

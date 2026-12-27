@@ -13,6 +13,10 @@
 * **Security:** Each login sends a new random nonce, where it was always empty, and the driver refuses a server that does not return it or that skips the login exchange, so a recorded login can no longer be replayed to impersonate the server
 * **Connections:** A user whose name or password has non-ASCII characters, such as `é`, or whose name ends with a `,` or `=`, can log in, where the login failed or was sent with a different user name. A name with a `,` or `=` before its end is sent correctly, but RethinkDB 2.4 misreads it and refuses the login
 * **Connections:** Connecting with TLS no longer opens a second, unencrypted connection to the server
+* **Queries:** `union()` joins tables, other queries and lists, where a table was refused and a list was added as a single item. To add a list as one item, put it in another list. A map or another plain value is still added as one item, but a query for a single document must now be put in a list. The `interleave` option works, where it was added as an item
+* **Queries:** `run()` with `noreply: true` completes once the query is sent, where it threw a type error or never completed. Its map of options is no longer changed, so it can be used again
+* **Results:** Times, binary data and grouped data that are items of a list or a cursor are converted, where they were left as maps with a `$reql_type$`. Code that converts these maps itself must now expect a `DateTime`, a list of bytes or a map of groups
+* **Results:** Documents with binary data can be read from a cursor, where it failed with `Unknown binary_format run option`
 
 ## 2.0.0
 
