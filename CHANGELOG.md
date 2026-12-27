@@ -5,6 +5,7 @@
 ### New in 2.1.0
 
 * Require dart >= 3.14.0
+* Upgraded `hashlib` to 4.2.6
 
 ## 2.0.0
 
