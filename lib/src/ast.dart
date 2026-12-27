@@ -240,8 +240,8 @@ class RqlMapFunction {
 /// are made by the methods here and in [RethinkDb], and are rarely needed by
 /// themselves.
 ///
-/// An argument that is `null` is left out of the query. To send a `null`, use
-/// `r.expr(null)`. The members that return `dynamic`, such as [add] and
+/// An argument that is `null` is left out of the query, but not one in a list or
+/// a map. To send a `null` as an argument, use `r.expr(null)`. The members that return `dynamic`, such as [add] and
 /// [pluck], are called like methods and take any number of arguments.
 class RqlQuery {
   /// The type of this term in the protocol.
@@ -270,6 +270,8 @@ class RqlQuery {
       optargs.forEach((k, v) {
         if ((k == "conflict") && (v is Function)) {
           this.optargs[k] = _expr(v, defaultNestingDepth, 3);
+        } else if ((k == "page") && (v is Function)) {
+          this.optargs[k] = _expr(v, defaultNestingDepth, 1);
         } else {
           this.optargs[k] = _expr(v);
         }
@@ -528,18 +530,7 @@ class RqlQuery {
         if (formatOpts == null ||
             formatOpts.isEmpty ||
             formatOpts["binary_format"] == "native") {
-          /// the official drivers decode the BASE64 string to binary data
-          /// this driver currently has a bug with its [_reqlTypeBinaryToBytes]
-          /// for some reason, when trying to convert the index function for
-          /// `indexWait` commands, we get a FormatException.
-          ///  so for the short term we will just return the BASE64 string
-          ///  with a TODO to find out what is wrong and fix it.
-
-          try {
-            return _reqlTypeBinaryToBytes(obj);
-          } on FormatException {
-            return obj['data'];
-          }
+          return _reqlTypeBinaryToBytes(obj);
         } else {
           throw RqlDriverError(
             "Unknown binary_format run option: ${formatOpts["binary_format"]}",
@@ -557,7 +548,8 @@ class RqlQuery {
   }
 
   Uint8List _reqlTypeBinaryToBytes(Map obj) {
-    return base64.decode(obj['data']);
+    // The server breaks long data into lines.
+    return base64.decode(obj['data'].replaceAll(RegExp(r'\s'), ''));
   }
 
   /// Changes the documents of this table or selection.
@@ -1022,11 +1014,11 @@ class RqlQuery {
   /// This time as the seconds since 1 January 1970 UTC.
   ToEpochTime toEpochTime() => ToEpochTime(this);
 
-  /// Whether this time is from [start] up to [end].
+  /// Whether this time is from [start] up to, but not including, [end].
   ///
-  /// It cannot be used: it takes only integers, which the server refuses as
-  /// they are not times. Use `x.ge(start).and(x.lt(end))` instead.
-  During during(int start, [int? end, Map? options]) =>
+  /// Both are needed, and each is a [DateTime] or a query for a time. [options]
+  /// can have a `left_bound` and a `right_bound`, each `open` or `closed`.
+  During during(dynamic start, [dynamic end, Map? options]) =>
       During(this, start, end, options);
 
   /// Midnight of the day of this time, in its time zone.
@@ -1188,7 +1180,13 @@ class MakeArray extends RqlQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.MAKE_ARRAY;
 
-  MakeArray(super.args);
+  MakeArray(List? args) {
+    // Not passed to super, which leaves out an argument that is null, and takes
+    // an empty map for options: here they are items.
+    for (var item in args ?? []) {
+      this.args.add(_expr(item));
+    }
+  }
 }
 
 /// An object, from a Dart map in [RethinkDb.expr].
@@ -1281,7 +1279,8 @@ class Grant extends RqlMethodQuery {
   p.Term_TermType get tt => p.Term_TermType.GRANT;
 
   Grant([dynamic scope, dynamic user, Map? options])
-    : super([scope, user], options);
+    // The permissions are an argument of the command, not options.
+    : super([scope, user, options == null ? null : MakeObj(options)]);
 }
 
 /// The term of [RqlQuery.rqlDefault].
@@ -1617,9 +1616,10 @@ class DB extends RqlTopLevelQuery {
 
   /// Sets the permissions of [user] on this database.
   ///
-  /// Refused by RethinkDB 2.4, as the query sends the permissions in [options]
-  /// as options of the command. Write to the `permissions` table of the
-  /// `rethinkdb` database instead.
+  /// [options] are the permissions: `read`, `write` and `config`, each `true`,
+  /// `false`, or `null` to use the permission of the user on all databases.
+  ///
+  /// The result has `granted: 1` and the `permissions_changes`.
   Grant grant(String user, [Map? options]) => Grant(this, user, options);
 }
 
@@ -1746,9 +1746,11 @@ class Table extends RqlQuery {
 
   /// Sets the permissions of [user] on this table.
   ///
-  /// Refused by RethinkDB 2.4, as the query sends the permissions in [options]
-  /// as options of the command. Write to the `permissions` table of the
-  /// `rethinkdb` database instead.
+  /// [options] are the permissions: `read`, `write` and `config`,
+  /// each `true`, `false`, or `null` to use the permission of the user on its
+  /// database.
+  ///
+  /// The result has `granted: 1` and the `permissions_changes`.
   Grant grant(dynamic user, [Map? options]) => Grant(this, user, options);
 
   /// Lists the names of the secondary indexes of this table.
@@ -2395,7 +2397,7 @@ class During extends RqlMethodQuery {
   @override
   p.Term_TermType get tt => p.Term_TermType.DURING;
 
-  During(dynamic obj, int start, int? end, [Map? options])
+  During(dynamic obj, dynamic start, dynamic end, [Map? options])
     : super([obj, start, end], options);
 }
 

@@ -732,7 +732,6 @@ void main() {
   /// TO TEST:
   /// test with orderby: r.asc(attr)
   /// test with orderby: r.desc(attr)
-  /// r.http(url)
   ///
   /// test with filter or something: r.row;
   /// test with time: r.monday ... r.sunday;

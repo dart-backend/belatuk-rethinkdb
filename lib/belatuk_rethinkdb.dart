@@ -651,11 +651,23 @@ class RethinkDb {
   /// ```
   Args args(List args) => Args(args);
 
-  /// Fetches data from a URL on the server.
+  /// Fetches [url], a string, from the server, and returns its data. JSON is
+  /// converted to a value, and other text is a string.
   ///
-  /// The query sends [url] as a list, which RethinkDB 2.4 refuses with a
-  /// [ReqlQueryLogicError], since it needs a string.
-  Http http(List url, [optargs]) => Http(url, optargs);
+  /// [optargs] can have:
+  ///
+  /// * `method`: `GET` by default, `POST`, `PUT`, `PATCH`, `DELETE` or `HEAD`.
+  /// * `params`, `header` and `data`: the parameters of the URL, the headers and
+  ///   the body, as maps. `data` can also be a string.
+  /// * `auth`: a map with a `user` and a `pass`.
+  /// * `result_format`: `auto`, `text`, `json`, `jsonp` or `binary`.
+  /// * `timeout` in seconds, `attempts`, `redirects` and `verify`.
+  /// * `page` and `page_limit`, to fetch several pages: `page` is `link-next`,
+  ///   or a function from a map with the `params`, `header` and `body` of a page
+  ///   to the URL of the next one, or `null` after the last.
+  ///
+  /// Fails with a [ReqlNonExistenceError] if the URL cannot be fetched.
+  Http http(dynamic url, [optargs]) => Http(url, optargs);
 
   /// A random number.
   ///

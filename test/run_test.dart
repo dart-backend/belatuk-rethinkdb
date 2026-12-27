@@ -76,6 +76,54 @@ void main() {
     expect(options, {'db': databaseName});
   });
 
+  group("keeps null and empty maps in lists ->", () {
+    const list = [
+      1,
+      null,
+      {},
+      [null, {}],
+      {
+        'a': [null, {}],
+      },
+      [],
+      2,
+    ];
+
+    test("in an expression", () async {
+      expect(await r.expr(list).run(connection), list);
+      expect(await r.expr([null]).run(connection), [null]);
+      expect(await r.expr([{}]).run(connection), [{}]);
+    });
+
+    test("in documents that are stored", () async {
+      var writes = r.table('writes');
+      await writes
+          .insert([
+            {'id': 'list', 'list': list},
+          ])
+          .run(connection);
+      expect(await writes.get('list')('list').run(connection), list);
+
+      await writes
+          .get('list')
+          .update({
+            'list': [null, 3],
+          })
+          .run(connection);
+      expect(await writes.get('list')('list').run(connection), [null, 3]);
+    });
+
+    test("in arguments of queries", () async {
+      expect(await r.expr([1, null]).count().run(connection), 2);
+      expect(await r.expr([1]).union([null, {}]).run(connection), [
+        1,
+        null,
+        {},
+      ]);
+      expect(await r.args([null, 1]).run(connection), [null, 1]);
+    });
+  });
+
   group("converts ->", () {
     test("times in lists, at any depth", () async {
       var native = r.nativeTime(time);
@@ -117,6 +165,13 @@ void main() {
           ),
         ),
       );
+    });
+
+    test("binary data of any length", () async {
+      for (var length in [0, 1, 57, 58, 1000]) {
+        String text = 'x' * length;
+        expect(await r.binary(text).run(connection), text.codeUnits);
+      }
     });
 
     test("times that are the groups of grouped data", () async {
