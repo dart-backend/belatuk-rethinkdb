@@ -172,7 +172,9 @@ class Connection {
 
             _serverSignature = null;
             _clientNonce = _makeNonce();
-            _clientFirstMessage = "n=$_user,r=$_clientNonce";
+            // SCRAM separates its fields with these two characters.
+            var user = _user.replaceAll('=', '=3D').replaceAll(',', '=2C');
+            _clientFirstMessage = "n=$user,r=$_clientNonce";
             String message = json.encode({
               'protocol_version': _protocolVersion,
               'authentication_method': "SCRAM-SHA-256",
@@ -181,7 +183,7 @@ class Connection {
             });
             List<int> handshake =
                 List.from(_toBytes(p.VersionDummy_Version.V1_0.value))
-                  ..addAll(message.codeUnits)
+                  ..addAll(utf8.encode(message))
                   ..add(0);
 
             _socket!.add(handshake);
@@ -271,7 +273,7 @@ class Connection {
           //PBKDF2NS gen = PBKDF2NS(hash: sha256);
           //List<int> saltedPassword = gen.generateKey(_password, salt, i, 32);
           var saltedPassword = hashlib.pbkdf2(
-            _password.codeUnits,
+            utf8.encode(_password),
             salt.codeUnits,
             i,
             32,
@@ -289,7 +291,7 @@ class Connection {
           Digest clientSignature = Hmac(
             sha256,
             storedKey.bytes,
-          ).convert(authMessage.codeUnits);
+          ).convert(utf8.encode(authMessage));
 
           List<int> clientProof = _xOr(clientKey.bytes, clientSignature.bytes);
 
@@ -301,14 +303,14 @@ class Connection {
           _serverSignature = Hmac(
             sha256,
             serverKey.bytes,
-          ).convert(authMessage.codeUnits);
+          ).convert(utf8.encode(authMessage));
 
           String message = json.encode({
             'authentication':
                 "$clientFinalMessageWithoutProof,p=${base64.encode(clientProof)}",
           });
 
-          List<int> messageBytes = List.from(message.codeUnits)..add(0);
+          List<int> messageBytes = [...utf8.encode(message), 0];
 
           _socket!.add(messageBytes);
         } else if (authMap.containsKey('v')) {

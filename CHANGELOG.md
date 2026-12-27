@@ -11,6 +11,7 @@
 
 * **Security:** `connect()` uses TLS whenever `ssl` is given, where it connected without encryption, and without an error, unless `ssl` had a `ca`. Without a `ca`, the server's certificate is checked against the system's trusted certificates. A connection that gives `ssl` without a `ca` now fails if the server does not use TLS, or if the system does not trust its certificate, such as a self-signed one: give its CA certificate as `ca`
 * **Security:** Each login sends a new random nonce, where it was always empty, and the driver refuses a server that does not return it or that skips the login exchange, so a recorded login can no longer be replayed to impersonate the server
+* **Connections:** A user whose name or password has non-ASCII characters, such as `é`, or whose name ends with a `,` or `=`, can log in, where the login failed or was sent with a different user name. A name with a `,` or `=` before its end is sent correctly, but RethinkDB 2.4 misreads it and refuses the login
 * **Connections:** Connecting with TLS no longer opens a second, unencrypted connection to the server
 
 ## 2.0.0

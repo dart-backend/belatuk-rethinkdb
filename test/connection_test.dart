@@ -62,4 +62,43 @@ void main() {
     expect(m.containsKey('proxy'), equals(true));
     conn.close();
   });
+
+  group("log in with special characters ->", () {
+    for (var (name, password) in [
+      ('plain', 'secret'),
+      ('password', 'café 密码 🔑'),
+      ('josé', 'secret'),
+      ('用户', 'secret'),
+      // RethinkDB 2.4 drops the character after a ',' or '=' in a user name,
+      // so these can only be tested at its end.
+      ('comma,', 'p,w=d'),
+      ('equals=', 'p,w=d'),
+      ('quote"\\', 'quote"\\'),
+    ]) {
+      test("user $name, password $password", () async {
+        Connection admin = await r.connect();
+        addTearDown(admin.close);
+        // Other runs of this test can use the same server.
+        String user = "${await r.uuid().run(admin)}_$name";
+        var users = r.db('rethinkdb').table('users');
+        await users.insert({'id': user, 'password': password}).run(admin);
+        addTearDown(() => users.get(user).delete().run(admin));
+
+        Connection conn = await r.connect(user: user, password: password);
+        addTearDown(conn.close);
+        expect(await r.expr(2).run(conn), 2);
+
+        await expectLater(
+          r.connect(user: user, password: '${password}x'),
+          throwsA(
+            isA<RqlDriverError>().having(
+              (e) => e.message,
+              'message',
+              contains('Wrong password'),
+            ),
+          ),
+        );
+      });
+    }
+  });
 }

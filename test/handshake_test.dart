@@ -24,18 +24,18 @@ void main() {
   void reply(Socket socket, Map<String, dynamic> message) =>
       socket.add([...utf8.encode(json.encode(message)), 0]);
 
-  /// Starts a server that answers the client's first message, whose nonce it
-  /// adds to [nonces], with [authentication].
+  /// Starts a server that answers the client's first message, which it
+  /// adds to [messages], with [authentication].
   Future<int> serveAuthentication(
     String authentication, {
-    List<String>? nonces,
+    List<String>? messages,
   }) => serve((socket) {
     socket.listen((bytes) {
       // The protocol version is 4 bytes, and the message ends with a 0.
       var message = json.decode(
         utf8.decode(bytes.sublist(4, bytes.length - 1)),
       );
-      nonces?.add((message['authentication'] as String).split(',r=').last);
+      messages?.add(message['authentication']);
       reply(socket, {
         'success': true,
         'min_protocol_version': 0,
@@ -77,10 +77,10 @@ void main() {
   }
 
   test("each handshake has a new nonce, which the server must use", () async {
-    var nonces = <String>[];
+    var messages = <String>[];
     var port = await serveAuthentication(
       'r=recorded,s=c2FsdA==,i=1',
-      nonces: nonces,
+      messages: messages,
     );
 
     for (var i = 0; i < 2; i++) {
@@ -89,12 +89,26 @@ void main() {
         failsWith('Invalid server nonce'),
       );
     }
+    var nonces = [for (var message in messages) message.split(',r=').last];
     expect(nonces, hasLength(2));
     expect(nonces.toSet(), hasLength(2));
     expect(
       nonces.map((nonce) => base64.decode(nonce).length),
       everyElement(18),
     );
+  });
+
+  test("the user name is sent as UTF-8, with ',' and '=' escaped", () async {
+    var messages = <String>[];
+    var port = await serveAuthentication(
+      'r=recorded,s=c2FsdA==,i=1',
+      messages: messages,
+    );
+    await expectLater(
+      r.connect(host: '127.0.0.1', port: port, user: 'é用,b=c=2C'),
+      failsWith('Invalid server nonce'),
+    );
+    expect(messages.single, startsWith('n,,n=é用=2Cb=3Dc=3D2C,r='));
   });
 
   test("a server that skips the exchange is refused", () async {

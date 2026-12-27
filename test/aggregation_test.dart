@@ -53,6 +53,7 @@ void main() {
 
     test("should count items in a table", () async {
       await r.tableCreate(tableName!).run(connection);
+      await r.table(tableName!).wait().run(connection);
       List testData = [
         {"id": 1},
         {"id": 2},

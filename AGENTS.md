@@ -40,6 +40,8 @@ Errors from the server are checked with `_checkErrorResponse` and turned into `R
 ## Testing
 
 - **A running RethinkDB server is required.** The tests connect to `localhost:28015` as `admin` with no password. Start one with a compose file in `doc/deployment/`, e.g. `podman-compose -f doc/deployment/podman-compose-rethinkdb.yml -p rethink up -d`.
+- **Slow disks:** RethinkDB flushes each new table to disk, so on a slow disk the tests take minutes and can time out. For a faster run, keep the server's data in memory: `podman run --rm -p 127.0.0.1:28015:28015 --tmpfs /data:size=1g docker.io/library/rethinkdb:latest`.
+- **New tables:** `tableCreate` can return before the table is ready, so run `r.table(name).wait()` before using it.
 - **Test databases:** most test files create a database with a random name (`r.uuid()`, e.g. `test_database_<uuid>`) and drop it in their last test, so test files can run in parallel without clashing. Follow this pattern in new tests, and always drop what the test creates.
 - **Run everything** with `dart test`, or one area with, e.g., `dart test test/cursor_close_test.dart`.
 - **Changes to connections, cursors or changefeeds:** test the close and error paths, not only the happy path. An error on a `Future` that nobody listens to is an uncaught error, which fails whichever test happens to be running, not necessarily the one at fault. Running such a test several times in a row helps reveal races.

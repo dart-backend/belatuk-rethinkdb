@@ -20,6 +20,7 @@ void main() {
       String tblName = await r.uuid().run(connection);
       tableName = "test_table_${tblName.replaceAll("-", "")}";
       await r.tableCreate(tableName!).run(connection);
+      await r.table(tableName!).wait().run(connection);
     }
   });
 

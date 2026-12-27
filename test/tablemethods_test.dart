@@ -84,20 +84,22 @@ void main() {
     });
     test("should allow user to specify number of shards", () async {
       Map createdTable = await r
-          .tableCreate('unitTestTable3', {'shards': 64})
+          .tableCreate('unitTestTable3', {'shards': 3})
           .run(connection);
+      // The next tests use this table.
+      await r.table('unitTestTable3').wait().run(connection);
 
       expect(createdTable['config_changes'] is List, equals(true));
       expect(createdTable['tables_created'], equals(1));
       Map newTable = createdTable['config_changes'][0]['new_val'];
       expect(newTable['name'], equals('unitTestTable3'));
       expect(createdTable['config_changes'][0]['old_val'], equals(null));
-      expect(newTable['shards'].length, equals(64));
+      expect(newTable['shards'].length, equals(3));
     });
 
     test("should allow user to specify replicas", () async {
       Map createdTable = await r
-          .tableCreate('unitTestTable4', {'shards': 3})
+          .tableCreate('unitTestTable4', {'replicas': 1})
           .run(connection);
 
       expect(createdTable['config_changes'] is List, equals(true));
@@ -105,7 +107,7 @@ void main() {
       Map newTable = createdTable['config_changes'][0]['new_val'];
       expect(newTable['name'], equals('unitTestTable4'));
       expect(createdTable['config_changes'][0]['old_val'], equals(null));
-      expect(newTable['shards'].length, equals(3));
+      expect(newTable['shards'][0]['replicas'].length, equals(1));
     });
   });
 

@@ -1,0 +1,3 @@
+# Creating a table or an index can take over 10 seconds when the server's data
+# is on a slow disk, and some tests do so several times.
+timeout: 90s
