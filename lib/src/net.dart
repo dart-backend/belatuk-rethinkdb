@@ -59,7 +59,11 @@ class Connection {
   final String _password;
   final int _protocolVersion = 0;
   late String _clientFirstMessage;
-  late Digest _serverSignature;
+  late String _clientNonce;
+
+  /// The signature that proves the server knows the password, or null until
+  /// the handshake has got that far.
+  Digest? _serverSignature;
   late final Map? _sslOpts;
 
   Completer<Connection> _completer = Completer();
@@ -118,11 +122,16 @@ class Connection {
         func();
       }
     }
-    var sock = Socket.connect(_host, _port);
-
-    if (_sslOpts != null && _sslOpts.containsKey('ca')) {
-      SecurityContext context = SecurityContext()
-        ..setTrustedCertificates(_sslOpts['ca']);
+    Future<Socket> sock;
+    if (_sslOpts == null) {
+      sock = Socket.connect(_host, _port);
+    } else {
+      // Any ssl options ask for TLS. Without a CA certificate, the server's
+      // is checked against the system's trusted ones.
+      SecurityContext? context;
+      if (_sslOpts['ca'] != null) {
+        context = SecurityContext()..setTrustedCertificates(_sslOpts['ca']);
+      }
       sock = SecureSocket.connect(_host, _port, context: context);
     }
 
@@ -161,7 +170,9 @@ class Connection {
               },
             );
 
-            _clientFirstMessage = "n=$_user,r=${_makeSalt()}";
+            _serverSignature = null;
+            _clientNonce = _makeNonce();
+            _clientFirstMessage = "n=$_user,r=$_clientNonce";
             String message = json.encode({
               'protocol_version': _protocolVersion,
               'authentication_method': "SCRAM-SHA-256",
@@ -199,6 +210,8 @@ class Connection {
     for (final byte in res) {
       if (byte == 0) {
         _doHandshake(response);
+        // The handshake has failed or is over.
+        if (_completer.isCompleted) return;
         response.clear();
       } else {
         response.add(byte);
@@ -242,6 +255,14 @@ class Connection {
         }
 
         if (authMap.containsKey('r')) {
+          // The server adds its nonce to the client's. Any other nonce is
+          // from another handshake, such as a recorded one.
+          if (!authMap['r'].startsWith(_clientNonce)) {
+            _handleAuthError(RqlDriverError("Invalid server nonce"));
+            close(false);
+            return;
+          }
+
           String salt = String.fromCharCodes(base64.decode(authMap['s']));
 
           int i = int.parse(authMap['i']);
@@ -291,8 +312,11 @@ class Connection {
 
           _socket!.add(messageBytes);
         } else if (authMap.containsKey('v')) {
-          if (base64.encode(_serverSignature.bytes) != authMap['v']) {
+          var signature = _serverSignature;
+          if (signature == null ||
+              base64.encode(signature.bytes) != authMap['v']) {
             _handleAuthError(RqlDriverError("Invalid server signature"));
+            close(false);
           } else {
             _completer.complete(this);
           }
@@ -622,15 +646,10 @@ class Connection {
     return bdata.getInt32(0, Endian.little);
   }
 
-  String _makeSalt() {
-    List<int> randomBytes = [];
+  /// A random nonce, new for each handshake.
+  String _makeNonce() {
     math.Random random = math.Random.secure();
-
-    for (int i = 0; i < randomBytes.length; ++i) {
-      randomBytes[i] = random.nextInt(255);
-    }
-
-    return base64.encode(randomBytes);
+    return base64.encode(List.generate(18, (_) => random.nextInt(256)));
   }
 
   List<int> _xOr(List<int> result, List<int> next) {
