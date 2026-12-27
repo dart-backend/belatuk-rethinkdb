@@ -454,6 +454,7 @@ void main() {
     ];
 
     await r.tableCreate(tableName!).run(connection);
+    await r.table(tableName!).wait().run(connection);
     await r
         .table(tableName!)
         .indexCreate('location', {'geo': true})

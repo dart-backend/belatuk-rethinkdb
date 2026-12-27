@@ -1,55 +1,42 @@
 # Belatuk RethinkDB
 
-A dart driver for connecting to RethinkDB, the open-source database for the realtime web. This driver is a fork of [RethinkDB Driver](https://github.com/G0mb/rethink_db) with dependencies upgraded to support Dart 3.
+A Dart driver for [RethinkDB](https://rethinkdb.com/), the open-source database for the realtime web. It is a fork of [RethinkDB Driver](https://github.com/G0mb/rethink_db), updated for Dart 3.
 
-## Getting Started
+## Getting started
 
-### Prerequisites
+1. Start a RethinkDB server, for example [in a container](doc/deployment/README.md).
 
-* Start `rethinkDB` as a container service. Refer to [Running rethinkDB](doc/deployment/README.md)
+2. Add the package to your project:
 
-### Installation
+    ```bash
+    dart pub add belatuk_rethinkdb
+    ```
 
-* Add to the `pubspec.yaml` file
+3. Connect and run queries:
 
-```yaml
-dependencies:
-  belatuk_rethinkdb: ^2.0.0
-```
+    ```dart
+    import 'package:belatuk_rethinkdb/belatuk_rethinkdb.dart';
 
-* Import the package into your project:
+    void main() async {
+      final r = RethinkDb();
 
-```dart
-import 'package:belatuk_rethinkdb/belatuk_rethinkdb.dart';
-```
+      // The defaults are localhost:28015, user admin and no password.
+      final conn = await r.connect(db: 'test');
 
-### Example
+      await r.tableCreate('tv_shows').run(conn);
+      await r.table('tv_shows').wait().run(conn);
 
-```dart
-RethinkDb r = RethinkDb();
+      await r.table('tv_shows').insert([
+        {'id': 1, 'name': 'Star Trek TNG', 'episodes': 178},
+        {'id': 2, 'name': 'Battlestar Galactica', 'episodes': 75},
+      ]).run(conn);
 
-final connection = await r.connection(
-  db: 'test',
-  host: 'localhost',
-  port: 28015,
-  user: 'admin',
-  password: '',
-);
+      print(await r.table('tv_shows').get(1).run(conn));
 
-// Create table
-await r.db('test').tableCreate('tv_shows').run(connection);
+      conn.close();
+    }
+    ```
 
-// Insert data
-await r.table('tv_shows').insert([
-      {'name': 'Star Trek TNG', 'episodes': 178},
-      {'name': 'Battlestar Galactica', 'episodes': 75}
-    ]).run(connection);
+To connect with TLS, pass `ssl: {'ca': 'path/to/ca.pem'}` to `connect()`, or `ssl: {}` if the system already trusts the server's certificate.
 
-// Fetch data
-var result = await r.table('tv_shows').get(1).run(connection);
-```
-
-## References
-
-* For more information about RethinkDB, please visit [RethinkDB](https://rethinkdb.com/)
-* For RethinkDB API documentation, please refer to [RethinkDB API](https://rethinkdb.com/api/javascript/)
+The queries follow the [RethinkDB JavaScript API](https://rethinkdb.com/api/javascript/).

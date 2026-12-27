@@ -15,6 +15,7 @@ void main() {
     await r.dbCreate(databaseName).run(connection);
     await r.db(databaseName).tableCreate(tableName).run(connection);
     connection.use(databaseName);
+    await r.table(tableName).wait().run(connection);
   });
 
   tearDownAll(() async {

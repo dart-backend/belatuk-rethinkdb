@@ -50,6 +50,8 @@ Future<bool> _queryWhileWriting(Connection conn, RethinkDb r) async {
   try {
     await r.tableCreate("emptyTable").run(conn);
     await r.tableCreate("bigTable").run(conn);
+    await r.table("emptyTable").wait().run(conn);
+    await r.table("bigTable").wait().run(conn);
   } catch (err) {
     //table exists
   }

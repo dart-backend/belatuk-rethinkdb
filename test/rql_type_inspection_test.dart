@@ -45,6 +45,7 @@ void main() {
       String tblName = await r.uuid().run(connection);
       tableName = "test_table_${tblName.replaceAll("-", "")}";
       await r.tableCreate(tableName!).run(connection);
+      await r.table(tableName!).wait().run(connection);
     }
     await setUpTable();
   });
@@ -178,6 +179,71 @@ void main() {
   // TODO: add count tests.
 
   group("union command -> ", () {
+    test("should join lists and queries as sequences", () async {
+      var numbers = r.expr([3, 1]);
+      expect(await numbers.union([9]).run(connection), [3, 1, 9]);
+      expect(await numbers.union([9], r.expr([8, 7]), 6).run(connection), [
+        3,
+        1,
+        9,
+        8,
+        7,
+        6,
+      ]);
+      expect(
+        await numbers
+            .union([
+              [9],
+            ])
+            .run(connection),
+        [
+          3,
+          1,
+          [9],
+        ],
+      );
+      expect(await numbers.union({'b': 2}, r.expr({'a': 1})).run(connection), [
+        3,
+        1,
+        {'b': 2},
+        {'a': 1},
+      ]);
+    });
+
+    test("should join tables", () async {
+      var table = r.table(tableName!);
+      expect(await table.union(table).count().run(connection), 6);
+      expect(await table.union(table, table).count().run(connection), 9);
+    });
+
+    test("should take the interleave option", () async {
+      expect(
+        await r
+            .expr([1, 4])
+            .union([2, 3], {'interleave': false})
+            .run(connection),
+        [1, 4, 2, 3],
+      );
+      expect(
+        await r
+            .expr([
+              {'n': 1},
+              {'n': 4},
+            ])
+            .union(
+              [
+                {'n': 2},
+              ],
+              [
+                {'n': 3},
+              ],
+              {'interleave': 'n'},
+            )('n')
+            .run(connection),
+        [1, 2, 3, 4],
+      );
+    });
+
     test("should union people with one new person", () async {
       var result = await r
           .table(tableName!)

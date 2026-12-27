@@ -1,5 +1,7 @@
 part of '../belatuk_rethinkdb.dart';
 
+/// A message to the server: a query with its token, or a request such as the
+/// next batch of a cursor. The driver creates these.
 class Query extends RqlQuery {
   final p.Query_QueryType _type;
   final int _token;
@@ -8,8 +10,13 @@ class Query extends RqlQuery {
   Cursor? _cursor;
   final Completer _queryCompleter = Completer();
 
+  /// Whether the server sends no reply to this query.
+  bool get _noreply => _globalOptargs?['noreply'] == true;
+
+  /// Creates a message of a type with its token.
   Query(this._type, this._token, [this._term, this._globalOptargs]);
 
+  /// This message as the JSON text that the server reads.
   String serialize() {
     List res = [_type.value];
     if (_term != null) {
@@ -27,6 +34,8 @@ class Query extends RqlQuery {
   }
 }
 
+/// The server's reply to a [Query], with the same token. The driver creates
+/// these.
 class Response {
   final int _token;
   late int _type;
@@ -36,6 +45,7 @@ class Response {
   late int? _errorType;
   List? _notes = [];
 
+  /// Reads the reply to the query with this token from the JSON text [jsonStr].
   Response(this._token, String jsonStr) {
     if (jsonStr.isNotEmpty) {
       Map fullResponse = json.decode(jsonStr);
@@ -49,6 +59,9 @@ class Response {
   }
 }
 
+/// A connection to a RethinkDB server, from [RethinkDb.connect].
+///
+/// It can run several queries at the same time.
 class Connection {
   Socket? _socket;
   static int _nextToken = 0;
@@ -59,7 +72,11 @@ class Connection {
   final String _password;
   final int _protocolVersion = 0;
   late String _clientFirstMessage;
-  late Digest _serverSignature;
+  late String _clientNonce;
+
+  /// The signature that proves the server knows the password, or null until
+  /// the handshake has got that far.
+  Digest? _serverSignature;
   late final Map? _sslOpts;
 
   Completer<Connection> _completer = Completer();
@@ -76,6 +93,8 @@ class Connection {
 
   final Map<String, List> _listeners = <String, List>{};
 
+  /// Creates a connection that is not open yet: call [connect].
+  /// [RethinkDb.connect] does both, and describes the values.
   Connection(
     this._db,
     this._host,
@@ -85,22 +104,32 @@ class Connection {
     this._sslOpts,
   );
 
+  /// Whether this connection is closed, by [close], the server or the network,
+  /// or was never opened.
   // ignore: unnecessary_null_comparison
   bool get isClosed => _socket == null;
 
+  /// Makes [db] the database of the queries that do not name one.
   void use(String db) {
     _db = db;
   }
 
+  /// Information about the server: a map with its `id`, its `name` and whether
+  /// it is a `proxy`.
   Future? server() {
     Query query = Query(p.Query_QueryType.SERVER_INFO, _getToken(), null, null);
     return _send(query);
   }
 
+  /// Opens this connection. It is the same as [reconnect].
   Future<Connection> connect([bool noreplyWait = true]) {
     return (reconnect(noreplyWait));
   }
 
+  /// Closes this connection if it is open, as [close] does, and opens it again.
+  ///
+  /// A connect that is still in progress is replaced, and fails with an
+  /// [RqlDriverError].
   Future<Connection> reconnect([bool noreplyWait = true]) {
     close(noreplyWait);
     // A connect still waiting for its socket is replaced by this one.
@@ -118,11 +147,16 @@ class Connection {
         func();
       }
     }
-    var sock = Socket.connect(_host, _port);
-
-    if (_sslOpts != null && _sslOpts.containsKey('ca')) {
-      SecurityContext context = SecurityContext()
-        ..setTrustedCertificates(_sslOpts['ca']);
+    Future<Socket> sock;
+    if (_sslOpts == null) {
+      sock = Socket.connect(_host, _port);
+    } else {
+      // Any ssl options ask for TLS. Without a CA certificate, the server's
+      // is checked against the system's trusted ones.
+      SecurityContext? context;
+      if (_sslOpts['ca'] != null) {
+        context = SecurityContext()..setTrustedCertificates(_sslOpts['ca']);
+      }
       sock = SecureSocket.connect(_host, _port, context: context);
     }
 
@@ -161,7 +195,11 @@ class Connection {
               },
             );
 
-            _clientFirstMessage = "n=$_user,r=${_makeSalt()}";
+            _serverSignature = null;
+            _clientNonce = _makeNonce();
+            // SCRAM separates its fields with these two characters.
+            var user = _user.replaceAll('=', '=3D').replaceAll(',', '=2C');
+            _clientFirstMessage = "n=$user,r=$_clientNonce";
             String message = json.encode({
               'protocol_version': _protocolVersion,
               'authentication_method': "SCRAM-SHA-256",
@@ -170,7 +208,7 @@ class Connection {
             });
             List<int> handshake =
                 List.from(_toBytes(p.VersionDummy_Version.V1_0.value))
-                  ..addAll(message.codeUnits)
+                  ..addAll(utf8.encode(message))
                   ..add(0);
 
             _socket!.add(handshake);
@@ -199,6 +237,8 @@ class Connection {
     for (final byte in res) {
       if (byte == 0) {
         _doHandshake(response);
+        // The handshake has failed or is over.
+        if (_completer.isCompleted) return;
         response.clear();
       } else {
         response.add(byte);
@@ -242,6 +282,14 @@ class Connection {
         }
 
         if (authMap.containsKey('r')) {
+          // The server adds its nonce to the client's. Any other nonce is
+          // from another handshake, such as a recorded one.
+          if (!authMap['r'].startsWith(_clientNonce)) {
+            _handleAuthError(RqlDriverError("Invalid server nonce"));
+            close(false);
+            return;
+          }
+
           String salt = String.fromCharCodes(base64.decode(authMap['s']));
 
           int i = int.parse(authMap['i']);
@@ -250,7 +298,7 @@ class Connection {
           //PBKDF2NS gen = PBKDF2NS(hash: sha256);
           //List<int> saltedPassword = gen.generateKey(_password, salt, i, 32);
           var saltedPassword = hashlib.pbkdf2(
-            _password.codeUnits,
+            utf8.encode(_password),
             salt.codeUnits,
             i,
             32,
@@ -268,7 +316,7 @@ class Connection {
           Digest clientSignature = Hmac(
             sha256,
             storedKey.bytes,
-          ).convert(authMessage.codeUnits);
+          ).convert(utf8.encode(authMessage));
 
           List<int> clientProof = _xOr(clientKey.bytes, clientSignature.bytes);
 
@@ -280,19 +328,22 @@ class Connection {
           _serverSignature = Hmac(
             sha256,
             serverKey.bytes,
-          ).convert(authMessage.codeUnits);
+          ).convert(utf8.encode(authMessage));
 
           String message = json.encode({
             'authentication':
                 "$clientFinalMessageWithoutProof,p=${base64.encode(clientProof)}",
           });
 
-          List<int> messageBytes = List.from(message.codeUnits)..add(0);
+          List<int> messageBytes = [...utf8.encode(message), 0];
 
           _socket!.add(messageBytes);
         } else if (authMap.containsKey('v')) {
-          if (base64.encode(_serverSignature.bytes) != authMap['v']) {
+          var signature = _serverSignature;
+          if (signature == null ||
+              base64.encode(signature.bytes) != authMap['v']) {
             _handleAuthError(RqlDriverError("Invalid server signature"));
+            close(false);
           } else {
             _completer.complete(this);
           }
@@ -367,6 +418,11 @@ class Connection {
     }
   }
 
+  /// Closes this connection, and ends its open cursors.
+  ///
+  /// The future of a query that is still waiting for its reply never completes.
+  /// This does not wait for running queries, even when [noreplyWait] is `true`:
+  /// run [Connection.noreplyWait] first if they matter.
   void close([bool noreplyWait = true]) {
     // ignore: unnecessary_null_comparison
     if (_socket != null) {
@@ -422,12 +478,17 @@ class Connection {
     _responseLength = 0;
   }
 
-  /// Alias for addListener
+  /// The same as [addListener].
   void on(String key, Function val) {
     addListener(key, val);
   }
 
-  /// Adds a listener to the connection.
+  /// Calls [val] at each event named [key]:
+  ///
+  /// * `connect`: a [connect] or [reconnect] starts. [val] takes no arguments.
+  /// * `close`: the socket of this connection has closed. [val] takes no
+  ///   arguments.
+  /// * `error`: the login failed. [val] takes the [Exception].
   void addListener(String key, Function val) {
     List currentListeners = [];
     // ignore: unnecessary_null_comparison
@@ -445,14 +506,20 @@ class Connection {
     return ++_nextToken;
   }
 
+  /// The port that the socket of this connection is bound to on this computer.
+  /// Throws if the connection is closed.
   int clientPort() {
     return _socket!.port;
   }
 
+  /// The IP address that the socket of this connection is bound to on this
+  /// computer. Throws if the connection is closed.
   String clientAddress() {
     return _socket!.address.address;
   }
 
+  /// Completes once the server has finished the queries of this connection that
+  /// it does not reply to.
   dynamic noreplyWait() {
     Query query = Query(
       p.Query_QueryType.NOREPLY_WAIT,
@@ -580,13 +647,19 @@ class Connection {
           ..addAll(queryStr);
         _socket!.add(queryHeader);
 
-        _replyQueries[query._token] = query;
+        if (query._noreply) {
+          query._queryCompleter.complete();
+        } else {
+          _replyQueries[query._token] = query;
+        }
       }
     }
   }
 
   Future? _start(RqlQuery term, [Map? globalOptargs]) {
-    globalOptargs ??= {};
+    // A copy, since the caller's map is not to be changed, and may not be able
+    // to hold the database.
+    globalOptargs = {...?globalOptargs};
     if (globalOptargs.containsKey('db')) {
       globalOptargs['db'] = DB(globalOptargs['db']);
     } else {
@@ -622,15 +695,10 @@ class Connection {
     return bdata.getInt32(0, Endian.little);
   }
 
-  String _makeSalt() {
-    List<int> randomBytes = [];
+  /// A random nonce, new for each handshake.
+  String _makeNonce() {
     math.Random random = math.Random.secure();
-
-    for (int i = 0; i < randomBytes.length; ++i) {
-      randomBytes[i] = random.nextInt(255);
-    }
-
-    return base64.encode(randomBytes);
+    return base64.encode(List.generate(18, (_) => random.nextInt(256)));
   }
 
   List<int> _xOr(List<int> result, List<int> next) {

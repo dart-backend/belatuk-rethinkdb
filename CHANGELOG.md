@@ -1,5 +1,28 @@
 # Change Log
 
+## 2.1.0
+
+### New in 2.1.0
+
+* Require dart >= 3.14.0
+* Upgraded `hashlib` to 4.2.6
+
+### Fixes in 2.1.0
+
+* **Security:** `connect()` uses TLS whenever `ssl` is given, where it connected without encryption, and without an error, unless `ssl` had a `ca`. Without a `ca`, the server's certificate is checked against the system's trusted certificates. A connection that gives `ssl` without a `ca` now fails if the server does not use TLS, or if the system does not trust its certificate, such as a self-signed one: give its CA certificate as `ca`
+* **Security:** Each login sends a new random nonce, where it was always empty, and the driver refuses a server that does not return it or that skips the login exchange, so a recorded login can no longer be replayed to impersonate the server
+* **Connections:** A user whose name or password has non-ASCII characters, such as `é`, or whose name ends with a `,` or `=`, can log in, where the login failed or was sent with a different user name. A name with a `,` or `=` before its end is sent correctly, but RethinkDB 2.4 misreads it and refuses the login
+* **Connections:** Connecting with TLS no longer opens a second, unencrypted connection to the server
+* **Queries:** `union()` joins tables, other queries and lists, where a table was refused and a list was added as a single item. To add a list as one item, put it in another list. A map or another plain value is still added as one item, but a query for a single document must now be put in a list. The `interleave` option works, where it was added as an item
+* **Queries:** `run()` with `noreply: true` completes once the query is sent, where it threw a type error or never completed. Its map of options is no longer changed, so it can be used again
+* **Queries:** A `null` or an empty map in a list is kept, where it was left out without an error, so that inserting `[1, null, {}, 2]` stored `[1, 2]`
+* **Queries:** `during()` takes times, as a `DateTime` or a query, where it took only integers, which the server refused
+* **Queries:** `http()` takes the URL as a string, where it took only a list, which the server refused. Its `page` option can be a function
+* **Queries:** `grant()` on a database or a table sets the permissions, where the server refused them as unknown options
+* **Results:** Times, binary data and grouped data that are items of a list or a cursor are converted, where they were left as maps with a `$reql_type$`. Code that converts these maps itself must now expect a `DateTime`, a list of bytes or a map of groups
+* **Results:** Binary data of more than 57 bytes is a list of bytes, as shorter data is, where it was left as Base64 text. This includes the `function` of an index in the result of `indexStatus()` and `indexWait()`
+* **Results:** Documents with binary data can be read from a cursor, where it failed with `Unknown binary_format run option`
+
 ## 2.0.0
 
 ### Breaking changes in 2.0.0

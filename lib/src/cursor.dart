@@ -1,5 +1,17 @@
 part of '../belatuk_rethinkdb.dart';
 
+/// The results of a query as a stream, which the driver fetches from the server
+/// in batches.
+///
+/// It can be listened to once. Closing its connection ends it. An error of the
+/// query is an error of the stream, and ends it too.
+///
+/// ```dart
+/// Cursor users = await r.table('users').run(conn);
+/// await for (var user in users) {
+///   print(user);
+/// }
+/// ```
 class Cursor extends Stream {
   final Connection _conn;
   final Query _query;
@@ -10,6 +22,8 @@ class Cursor extends Stream {
   bool _closing = false;
   final StreamController _s = StreamController();
 
+  /// Creates the cursor of a query. The driver does this: a cursor comes from
+  /// [RqlQuery.run].
   Cursor(this._conn, this._query, this._opts) {
     _conn._cursors.add(this);
   }
@@ -61,8 +75,11 @@ class Cursor extends Stream {
   }
 
   /// Ends this cursor: it asks for no more batches, and the server stops the
-  /// query unless it has ended. A batch being delivered is delivered first,
-  /// since the stream cannot be closed before.
+  /// query unless it has ended.
+  ///
+  /// A batch being delivered is delivered first, since the stream cannot be
+  /// closed before. The returned future completes once the listener has got the
+  /// end of the stream.
   Future close() {
     if (!_closing) {
       _closing = true;
@@ -104,6 +121,11 @@ class Cursor extends Stream {
   }
 }
 
+/// The changes to a table or to a selection of documents, from
+/// [RqlQuery.changes].
+///
+/// It does not end by itself, so [toList] and [toSet] throw an
+/// [RqlDriverError]. Call [close] to stop it.
 class Feed extends Cursor {
   Feed(super.conn, super.opts, super.query);
 
@@ -115,6 +137,10 @@ class Feed extends Cursor {
   toString() => "Instance of 'Feed'";
 }
 
+/// The changes of several changefeeds joined in one query.
+///
+/// It does not end by itself, so [toList] and [toSet] throw an
+/// [RqlDriverError]. Call [close] to stop it.
 class UnionedFeed extends Cursor {
   UnionedFeed(super.conn, super.opts, super.query);
 
@@ -126,6 +152,11 @@ class UnionedFeed extends Cursor {
   toString() => "Instance of 'UnionedFeed'";
 }
 
+/// The changes to a single document, from [RqlQuery.changes] on a
+/// [RqlQuery.get].
+///
+/// It does not end by itself, so [toList] and [toSet] throw an
+/// [RqlDriverError]. Call [close] to stop it.
 class AtomFeed extends Cursor {
   AtomFeed(super.conn, super.opts, super.query);
 
@@ -137,6 +168,11 @@ class AtomFeed extends Cursor {
   toString() => "Instance of 'AtomFeed'";
 }
 
+/// The changes to the first documents of an order, from [RqlQuery.changes]
+/// after [RqlQuery.orderBy] and [RqlQuery.limit].
+///
+/// It does not end by itself, so [toList] and [toSet] throw an
+/// [RqlDriverError]. Call [close] to stop it.
 class OrderByLimitFeed extends Cursor {
   OrderByLimitFeed(super.conn, super.opts, super.query);
 
