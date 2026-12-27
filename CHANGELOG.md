@@ -1,5 +1,11 @@
 # Change Log
 
+## 2.1.0
+
+### New in 2.1.0
+
+* Require dart >= 3.14.0
+
 ## 2.0.0
 
 ### Breaking changes in 2.0.0

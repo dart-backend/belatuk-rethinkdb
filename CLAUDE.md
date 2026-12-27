@@ -1,3 +1,5 @@
 # AI Context for Belatuk RethinkDB
 
-Please read and follow the guidelines in AI_CONTEXT.md
+Please read and follow the guidelines in AGENTS.md
+
+@AGENTS.md

@@ -33,7 +33,7 @@ Errors from the server are checked with `_checkErrorResponse` and turned into `R
 ## Technology Stack & Requirements
 
 - **Language**: Dart
-- **Minimum SDK Version**: `>=3.13.0 <4.0.0`
+- **Minimum SDK Version**: `>=3.14.0 <4.0.0`
 - **Dependencies**: `protobuf` (wire protocol enums), `hashlib` and `crypto` (SCRAM authentication), `convert`, `fixnum`
 - **Lints**: `package:lints/recommended.yaml`, with `constant_identifier_names` ignored for the generated protobuf names
 

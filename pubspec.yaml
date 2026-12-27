@@ -1,12 +1,12 @@
 name: belatuk_rethinkdb
 description: A dart driver for connecting to RethinkDB, the open-source database for the realtime web
-version: 2.0.0
+version: 2.1.0
 homepage: https://github.com/dart-backend/belatuk-rethinkdb
 repository: https://github.com/dart-backend/belatuk-rethinkdb
 issue_tracker: https://github.com/dart-backend/belatuk-rethinkdb/issues
 
 environment:
-  sdk: '>=3.13.0 <4.0.0'
+  sdk: '>=3.14.0 <4.0.0'
 dependencies:
   protobuf: ^6.0.0
   fixnum: ^1.0.0
